@@ -13,7 +13,13 @@
 
   let selectedId = $state('')
   let message = $state('')
-  let busy = $state('') // play | build | update | ''
+  let busy = $state('') // play | build | update | submit | ''
+
+  // submitting: the form replaces the right side while open
+  let submitInfo = $state(null)
+  let submitting = $state(false)
+  let subTitle = $state('')
+  let subBody = $state('')
 
   let adding = $state(false)
   let newTitle = $state('')
@@ -90,7 +96,28 @@
 
   async function load() {
     const a = api()
-    ;[status, tasks, history] = await Promise.all([a.Status(), a.Tasks(), a.History()])
+    ;[status, tasks, history, submitInfo] = await Promise.all([a.Status(), a.Tasks(), a.History(), a.SubmitState()])
+  }
+
+  async function openSubmit() {
+    message = ''
+    submitInfo = await api().SubmitState()
+    if (!submitInfo.can) {
+      message = submitInfo.reason
+      return
+    }
+    subTitle = submitInfo.title
+    subBody = ''
+    submitting = true
+  }
+
+  async function sendSubmit() {
+    await act('submit', async () => {
+      const m = await api().Submit(subTitle, subBody)
+      submitting = false
+      await check()
+      return m
+    })
   }
 
   async function check() {
@@ -159,6 +186,11 @@
       <small>
         {#if buildTask}work on “{buildTask.title}”{:else}open {status?.assistant || 'your assistant'}{/if}
       </small>
+    </button>
+
+    <button class="big" onclick={openSubmit} disabled={busy === 'submit'} class:ready={submitInfo?.can}>
+      {busy === 'submit' ? 'SENDING...' : 'SUBMIT'}
+      <small>{submitInfo?.can ? 'your change is ready to send' : 'send your change to the team'}</small>
     </button>
 
     <div class="tools">
@@ -269,7 +301,20 @@
       {#if message}<p class="message">{message}</p>{/if}
 
       <div class="body">
-        {#if selected}
+        {#if submitting}
+          <h2>Send your change to the team</h2>
+          <p class="dim">It goes into the shared game, and the task is marked done.</p>
+          <div class="form">
+            <label for="st">Title</label>
+            <input id="st" bind:value={subTitle} />
+            <label for="sb">What changed (optional)</label>
+            <textarea id="sb" rows="5" bind:value={subBody} placeholder="e.g. The jump is snappier and the double jump works again."></textarea>
+            <div class="reply">
+              <button onclick={sendSubmit} disabled={busy === 'submit'}>{busy === 'submit' ? 'Sending...' : 'Send'}</button>
+              <button class="plain" onclick={() => (submitting = false)}>Cancel</button>
+            </div>
+          </div>
+        {:else if selected}
           <h2>{selected.title}</h2>
           {#if isDone(selected)}
             <p class="dim">Done{selected.claimed_by ? ` by ${selected.claimed_by}` : ''}</p>
@@ -341,6 +386,32 @@
 
   .big:hover {
     background: var(--panel);
+  }
+
+  .big.ready {
+    color: var(--pick-line);
+  }
+
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 560px;
+  }
+
+  .form label {
+    color: var(--dim);
+    font-size: 13px;
+  }
+
+  .form textarea {
+    resize: vertical;
+  }
+
+  .form .reply button.plain {
+    background: none;
+    border: 1px solid var(--line);
+    color: var(--dim);
   }
 
   .big:disabled {

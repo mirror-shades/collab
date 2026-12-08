@@ -75,12 +75,12 @@ func TestProjectsAndComments(t *testing.T) {
 	os.MkdirAll(filepath.Join(pong, ".git"), 0o755)
 	os.MkdirAll(filepath.Join(dev, "notes"), 0o755)
 
-	list, err := app.Projects()
+	lib, err := app.Projects()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 || list[0].Name != "Our Game" || list[1].Name != "Pong 2" {
-		t.Fatalf("projects = %+v", list)
+	if list := lib.Games; len(list) != 2 || list[0].Name != "Our Game" || list[1].Name != "Pong 2" {
+		t.Fatalf("projects = %+v", lib.Games)
 	}
 
 	if err := app.OpenProject(godot); err != nil {

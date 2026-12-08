@@ -48,9 +48,11 @@ sudo -u forgejo /opt/forgejo/forgejo admin user create \
   --config /etc/forgejo/app.ini
 ```
 
-Open `https://<host>/`, log in, create the game repository (LFS is on by
-default), then **Settings > Applications > Generate token** (repository
-scopes). Keep that token for step 4.
+Open `https://<host>/`, log in, then **Settings > Applications > Generate
+token** with the **admin** and **organization** scopes set to read and
+write. Keep that token for step 4. You don't need to create any games:
+the join server makes an organization (`games` by default) with a
+`members` team, and every game made from the app lands there.
 
 ## 4. Deploy the join server
 
@@ -71,7 +73,7 @@ sudo install -m 0755 ~/collab-server /opt/collab-server/collab-server
 
 sudo cp ~/deploy/collab-server.service /etc/systemd/system/
 sudo cp ~/deploy/collab-server.env.example /etc/collab-server.env
-sudo nano /etc/collab-server.env      # public URL, repo URL, admin token
+sudo nano /etc/collab-server.env      # public URL, organization, admin token
 sudo chmod 600 /etc/collab-server.env
 
 sudo systemctl daemon-reload

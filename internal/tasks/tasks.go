@@ -352,3 +352,45 @@ func saveLocal(all []Task) error {
 	}
 	return os.WriteFile(p, b, 0o644)
 }
+
+// WriteBrief writes .collab/task.md in the game folder: the task the
+// assistant is about to work on, with its notes and discussion. With no task
+// it says so, so a stale brief is never left behind.
+func WriteBrief(gameDir string, t *Task) error {
+	dir := filepath.Join(gameDir, ".collab")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	var b strings.Builder
+	if t == nil {
+		b.WriteString("# No task\n\nThe person opened the assistant without picking a task. Ask what they want to do.\n")
+	} else {
+		fmt.Fprintf(&b, "# Task #%s: %s\n\n", t.ID, t.Title)
+		if t.ClaimedBy != "" {
+			fmt.Fprintf(&b, "Claimed by: %s\n\n", t.ClaimedBy)
+		}
+		b.WriteString("## Notes\n\n")
+		if n := strings.TrimSpace(t.Notes); n != "" {
+			b.WriteString(n + "\n")
+		} else {
+			b.WriteString("(none)\n")
+		}
+		if len(t.Comments) > 0 {
+			b.WriteString("\n## Discussion\n")
+			for _, c := range t.Comments {
+				fmt.Fprintf(&b, "\n**%s:**\n%s\n", c.By, strings.TrimSpace(c.Text))
+			}
+		}
+	}
+	return os.WriteFile(filepath.Join(dir, "task.md"), []byte(b.String()), 0o644)
+}
+
+// Find returns the task with the given id, or nil.
+func Find(list []Task, id string) *Task {
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i]
+		}
+	}
+	return nil
+}

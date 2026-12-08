@@ -10,12 +10,38 @@
   let devDir = $state('')
   let error = $state('')
   let saving = $state(false)
+  let name = $state('')
+  let needs = $state(null) // { git } once checked
+  let gitMsg = $state('')
+  let hadShortcut = $state(true)
+  let shortcut = $state(true)
+  let joined = $state(true)
+  let server = $state('')
+  let invite = $state('')
+
+  async function checkNeeds() {
+    needs = await api().Requirements()
+    if (!needs.git) gitMsg = ''
+  }
+
+  async function installGit() {
+    try {
+      gitMsg = await api().InstallGit()
+    } catch (e) {
+      gitMsg = errText(e)
+    }
+  }
 
   onMount(async () => {
+    checkNeeds()
+    hadShortcut = await api().HasShortcut()
+    name = (await api().Status()).me
     const s = await api().GetSetup()
     tools = s.tools
     harness = s.harness
     devDir = s.devDir
+    joined = s.joined
+    server = s.server
     if (s.harness === 'custom') customCmd = s.harnessCmd
   })
 
@@ -32,7 +58,23 @@
     error = ''
     saving = true
     try {
+      if (needs?.git) throw new Error('Install Git first (the button above).')
+      await api().SetName(name)
       await api().SaveSetup(harness, customCmd, devDir)
+      if (!joined && invite.trim()) {
+        try {
+          await api().JoinServer(invite, name)
+        } catch (e) {
+          throw new Error(`Saved, but joining the server failed: ${errText(e)}`)
+        }
+      }
+      if (!hadShortcut && shortcut) {
+        try {
+          await api().AddShortcut()
+        } catch (e) {
+          console.warn(errText(e)) // not worth stopping setup for
+        }
+      }
       onDone()
     } catch (e) {
       error = errText(e)
@@ -46,7 +88,21 @@
   <section class="box">
     <h1>Setup</h1>
 
+    {#if needs?.git}
+      <div class="need">
+        <p><b>Git is missing.</b> collab uses it to share the game with your team.</p>
+        <div class="row">
+          <button class="go small" onclick={installGit}>Install Git</button>
+          <button class="plain" onclick={checkNeeds}>Check again</button>
+        </div>
+        {#if gitMsg}<p class="hint">{gitMsg}</p>{/if}
+      </div>
+    {/if}
+
     <div class="grid">
+      <label for="name">Your name:</label>
+      <input id="name" bind:value={name} placeholder="what the team calls you" />
+
       <label for="app">Choose your app:</label>
       <select id="app" bind:value={harness}>
         {#each tools as t (t.id)}
@@ -64,15 +120,27 @@
         <input id="dir" bind:value={devDir} />
         <button onclick={browse}>Browse</button>
       </div>
+
+      {#if joined}
+        <span>Server:</span>
+        <span class="dim">{server}</span>
+      {:else}
+        <label for="inv">Invite link:</label>
+        <input id="inv" bind:value={invite} placeholder="optional: from your group, to see every game" />
+      {/if}
     </div>
 
     <p class="hint">
       {#if harness === 'custom'}
         Make sure the command works in a terminal.
       {:else}
-        If it isn't installed yet, Build installs it the first time.
+        Anything missing (your assistant, the game engine) is installed automatically the first time it's needed.
       {/if}
     </p>
+
+    {#if !hadShortcut}
+      <div><label class="check"><input type="checkbox" bind:checked={shortcut} /> Put a collab shortcut on my desktop</label></div>
+    {/if}
 
     {#if error}<p class="error">{error}</p>{/if}
 
@@ -149,6 +217,52 @@
     border-radius: 10px;
     color: white;
     font-size: 16px;
+  }
+
+  .dim {
+    color: var(--dim);
+  }
+
+  .need {
+    max-width: 520px;
+    margin: 0 auto 24px;
+    padding: 14px 18px;
+    border: 1px solid var(--pick-line);
+    background: var(--pick);
+    border-radius: 12px;
+  }
+
+  .need p {
+    margin: 0 0 10px;
+  }
+
+  .row {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .go.small {
+    margin: 0;
+    padding: 6px 18px;
+    font-size: 14px;
+  }
+
+  .plain {
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 6px 14px;
+  }
+
+  .check {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 16px;
+    color: var(--dim);
+    font-size: 14px;
   }
 
   .go:disabled {

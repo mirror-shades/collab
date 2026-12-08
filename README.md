@@ -33,7 +33,7 @@ internal/forge             minimal Forgejo API client (PR + merge)
 internal/server             the join endpoint, invite store, forge client
 internal/ui                 prompts and terminal output
 cmd/collab-server           the server binary
-templates/game              AGENTS.md and .gitignore copied into a game repo
+templates/game              AGENTS.md (+ CLAUDE.md), GAME.md, .gitignore, .gitattributes
 docs/join-api.md            the join contract
 ```
 
@@ -47,15 +47,18 @@ go build -o collab.exe .
 go build -o collab-server.exe ./cmd/collab-server
 ```
 
-Desktop window (Wails + Svelte):
+Desktop app (Wails + Svelte), one double-clickable `dist\collab.exe`:
 
-```sh
-cd desktop/frontend
-npm install
-npm run build
-cd ../..
-go build -o collab-ui.exe ./desktop
+```powershell
+.\build.ps1             # build it
+.\build.ps1 -Shortcut   # build it and put a shortcut on your desktop
 ```
+
+The exe has no console window and carries its own icon
+(`desktop/build/app.rc`, compiled into `desktop/rsrc_windows_amd64.syso`).
+Send that one file to friends: on first run, Setup asks their name, checks
+for Git (and installs it with winget if missing), and offers a desktop
+shortcut.
 
 Tests:
 
@@ -71,7 +74,7 @@ go test ./...
 collab-server invite --public-url https://git.example.com
 collab-server serve \
   --public-url https://git.example.com \
-  --repo-url  https://git.example.com/studio/mygame.git \
+  --org games \
   --admin-token <forge-admin-token>
 ```
 
@@ -81,8 +84,9 @@ collab-server serve \
 collab join https://git.example.com/join/abc123
 ```
 
-That asks for a folder and a name, stores git credentials, and clones the
-game. Then:
+That asks for a name, makes an account on the server, stores git
+credentials, and lets you pick a game to download. Every game in the
+server's organization is open to everyone who joined. Then:
 
 ```sh
 collab init        # AGENTS.md + .gitignore + git repo
@@ -141,17 +145,27 @@ offline machine) tasks fall back to a local `tasks.json`.
 - Launcher, join server, forge client, templates, docs and the Wails
   window: done.
 - The window has three screens:
-  - **Setup**: pick the assistant (Claude Code, Codex, OpenCode or your own
-    command) and a dev folder.
-  - **Projects**: every game in the dev folder, plus joining with an invite.
+  - **Setup**: your name, the assistant (Claude Code, Codex, OpenCode or your
+    own command), a dev folder and, optionally, the invite link to your
+    group's server; installs Git if missing; desktop shortcut.
+  - **Projects**: once joined, every game on the server (click one that is
+    not downloaded yet to download it), plus the games in the dev folder.
+    "Start a new game" creates the repository on the server with the
+    templates as its first commit; without a server it stays local. The
+    invite is to the server, not to one game: join once, see everything.
   - **Project**: PLAY runs the game in Godot (downloading it if needed).
     BUILD opens the assistant in the game folder, claiming the selected task
-    first, and installs the assistant the first time if it is missing. Task
+    first, and installs the assistant the first time if it is missing.
+    SUBMIT uploads the branch, opens and merges the pull request, and marks
+    the task done (like `collab submit`). Task
     cards with their notes and comments sit on the left. The right side
     shows sync status, checked every minute, and either the selected task or
     the recent commit history.
 - `desktop/app_test.go` covers the backend without a GUI. The UI was clicked
   through against a mocked backend; BUILD/PLAY have not been run in the real
   window yet.
-- The CLI remains the fully tested path; the window is a convenience on top.
-  The window has no Submit yet (`collab submit`).
+- Everything the CLI does is in the window; the CLI is still there for
+  scripting. Joining, listing, downloading, creating games and SUBMIT are
+  tested against fake servers only, not yet against a real Forgejo.
+- The task board, SUBMIT and update checks follow the open game: its repo
+  is read from the folder's `origin` remote.

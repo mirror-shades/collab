@@ -45,11 +45,19 @@ func RunHarness(cfg *config.Config, taskID string) error {
 	cmd := commandFor(name)
 	cmd.Dir = cfg.GameDir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Env = append(os.Environ(),
-		"COLLAB_TASK="+taskID,
-		"COLLAB_USER="+cfg.Name,
-	)
+	cmd.Env = append(os.Environ(), HarnessEnv(cfg, cfg.Name, taskID)...)
 	return cmd.Run()
+}
+
+// HarnessEnv is what AGENTS.md promises the assistant: the person's name,
+// the task id, and where Godot is (it is usually not on PATH).
+func HarnessEnv(cfg *config.Config, user, taskID string) []string {
+	godot, _ := FindGodot(cfg)
+	return []string{
+		"COLLAB_TASK=" + taskID,
+		"COLLAB_USER=" + user,
+		"COLLAB_GODOT=" + godot,
+	}
 }
 
 // commandFor handles Windows shims such as opencode.cmd.

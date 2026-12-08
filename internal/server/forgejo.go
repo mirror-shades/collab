@@ -16,24 +16,106 @@ import (
 	"time"
 )
 
+// TeamName is the team every member joins. It can write to every
+// repository in the organization and create new ones.
+const TeamName = "members"
+
 // Forgejo talks to a Forgejo/Gitea instance with an admin token.
 type Forgejo struct {
 	BaseURL    string
 	AdminToken string
+	Org        string // organization that holds the games
 	HTTP       *http.Client
 
 	mu        sync.Mutex
 	passwords map[string]string
+	teamID    int64
 }
 
-// NewForgejo builds a forge client.
-func NewForgejo(baseURL, adminToken string) *Forgejo {
+// NewForgejo builds a forge client for the games in org.
+func NewForgejo(baseURL, adminToken, org string) *Forgejo {
 	return &Forgejo{
 		BaseURL:    strings.TrimRight(baseURL, "/"),
 		AdminToken: adminToken,
+		Org:        org,
 		HTTP:       &http.Client{Timeout: 30 * time.Second},
 		passwords:  map[string]string{},
 	}
+}
+
+// EnsureOrg creates the organization and its members team when missing,
+// and remembers the team.
+func (f *Forgejo) EnsureOrg(ctx context.Context) error {
+	auth := "token " + f.AdminToken
+	err := f.request(ctx, http.MethodGet, "/api/v1/orgs/"+f.Org, auth, nil, nil)
+	if isStatus(err, http.StatusNotFound) {
+		err = f.request(ctx, http.MethodPost, "/api/v1/orgs", auth, map[string]any{
+			"username":   f.Org,
+			"full_name":  f.Org,
+			"visibility": "private",
+		}, nil)
+	}
+	if err != nil {
+		return fmt.Errorf("organization %s: %v", f.Org, err)
+	}
+
+	var teams []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := f.request(ctx, http.MethodGet, "/api/v1/orgs/"+f.Org+"/teams?limit=50", auth, nil, &teams); err != nil {
+		return fmt.Errorf("teams of %s: %v", f.Org, err)
+	}
+	for _, t := range teams {
+		if strings.EqualFold(t.Name, TeamName) {
+			f.mu.Lock()
+			f.teamID = t.ID
+			f.mu.Unlock()
+			return nil
+		}
+	}
+
+	units := []string{"repo.code", "repo.issues", "repo.pulls", "repo.releases", "repo.wiki"}
+	unitsMap := map[string]string{}
+	for _, u := range units {
+		unitsMap[u] = "write"
+	}
+	var team struct {
+		ID int64 `json:"id"`
+	}
+	err = f.request(ctx, http.MethodPost, "/api/v1/orgs/"+f.Org+"/teams", auth, map[string]any{
+		"name":                      TeamName,
+		"description":               "Everyone who joined with an invite",
+		"permission":                "write",
+		"includes_all_repositories": true,
+		"can_create_org_repo":       true,
+		"units":                     units,
+		"units_map":                 unitsMap,
+	}, &team)
+	if err != nil {
+		return fmt.Errorf("creating the %s team: %v", TeamName, err)
+	}
+	f.mu.Lock()
+	f.teamID = team.ID
+	f.mu.Unlock()
+	return nil
+}
+
+// AddMember puts a user in the members team.
+func (f *Forgejo) AddMember(ctx context.Context, username string) error {
+	f.mu.Lock()
+	id := f.teamID
+	f.mu.Unlock()
+	if id == 0 {
+		if err := f.EnsureOrg(ctx); err != nil {
+			return err
+		}
+		f.mu.Lock()
+		id = f.teamID
+		f.mu.Unlock()
+	}
+	return f.request(ctx, http.MethodPut, fmt.Sprintf("/api/v1/teams/%d/members/%s", id, username),
+		"token "+f.AdminToken, nil, nil)
 }
 
 type apiError struct {
@@ -89,7 +171,11 @@ func (f *Forgejo) CreateToken(ctx context.Context, username string) (string, err
 		SHA1  string `json:"sha1"`
 	}
 	path := "/api/v1/users/" + username + "/tokens"
-	body := map[string]any{"name": "collab-launcher", "scopes": []string{"read:repository", "write:repository"}}
+	// repositories and issues for the games, organization to list and create
+	// them, user to know who "me" is on the board
+	body := map[string]any{"name": "collab-launcher", "scopes": []string{
+		"write:repository", "write:issue", "write:organization", "read:user",
+	}}
 
 	err := f.requestBasic(ctx, http.MethodPost, path, username, pw, body, &out)
 	if err != nil {

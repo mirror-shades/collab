@@ -4,9 +4,9 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/user"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,6 +15,7 @@ import (
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"collab/internal/config"
+	"collab/internal/forge"
 	"collab/internal/game"
 	"collab/internal/join"
 	"collab/internal/tasks"
@@ -28,7 +29,10 @@ type App struct {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	// pick up programs installed into folders that are not on PATH yet
+	os.Setenv("PATH", game.PathWithExtras())
 	if cfg, err := config.Load(); err == nil {
+		game.SyncRepo(cfg)
 		a.cfg = cfg
 	}
 }
@@ -36,6 +40,7 @@ func (a *App) startup(ctx context.Context) {
 func (a *App) config() *config.Config {
 	if a.cfg == nil {
 		if cfg, err := config.Load(); err == nil {
+			game.SyncRepo(cfg)
 			a.cfg = cfg
 		}
 	}
@@ -69,6 +74,8 @@ type Setup struct {
 	HarnessCmd string      `json:"harnessCmd"`
 	DevDir     string      `json:"devDir"`
 	Configured bool        `json:"configured"`
+	Joined     bool        `json:"joined"` // has an account on a server
+	Server     string      `json:"server"` // that server's host
 }
 
 // GetSetup returns the current choices, with defaults filled in.
@@ -80,6 +87,10 @@ func (a *App) GetSetup() Setup {
 		HarnessCmd: cfg.HarnessCmd,
 		DevDir:     cfg.DevDir,
 		Configured: cfg.Harness != "" && cfg.DevDir != "",
+		Joined:     joined(cfg),
+	}
+	if u, err := url.Parse(cfg.ForgeURL); err == nil {
+		s.Server = u.Host
 	}
 	if s.Harness == "" {
 		s.Harness = "claude"
@@ -134,31 +145,55 @@ func (a *App) SaveSetup(harness, customCmd, devDir string) error {
 
 // ---- projects ----
 
-// Project is one game folder inside the dev folder.
+// Project is one game: a folder on this computer, a repository on the
+// server, or both.
 type Project struct {
-	Name string `json:"name"`
-	Dir  string `json:"dir"`
+	Name        string `json:"name"`
+	Dir         string `json:"dir"`      // "" until it is downloaded
+	CloneURL    string `json:"cloneUrl"` // "" for a game only on this computer
+	Description string `json:"description"`
+}
+
+// Library is the projects screen: every game on the server plus the ones
+// on this computer.
+type Library struct {
+	Games   []Project `json:"games"`
+	Joined  bool      `json:"joined"`  // this computer has joined a server
+	Server  string    `json:"server"`  // its host, for display
+	Problem string    `json:"problem"` // why the server's games are missing
 }
 
 // Projects lists the games in the dev folder (git repos or Godot projects),
-// plus the last opened game if it lives elsewhere.
-func (a *App) Projects() ([]Project, error) {
+// the last opened game if it lives elsewhere, and every game on the server.
+func (a *App) Projects() (Library, error) {
 	cfg := a.config()
+	lib := Library{Joined: joined(cfg), Games: []Project{}}
+	if u, err := url.Parse(cfg.ForgeURL); err == nil {
+		lib.Server = u.Host
+	}
+
 	seen := map[string]bool{}
-	var list []Project
+	byRepo := map[string]int{} // owner/repo -> index in lib.Games
 	add := func(dir string) {
 		key := strings.ToLower(filepath.Clean(dir))
 		if seen[key] {
 			return
 		}
 		seen[key] = true
-		list = append(list, Project{Name: projectName(dir), Dir: dir})
+		p := Project{Name: projectName(dir), Dir: dir}
+		if r := game.RemoteURL(dir); r != "" && game.SameHost(r, cfg.ForgeURL) {
+			p.CloneURL = r
+			if k := repoKey(r); k != "" {
+				byRepo[k] = len(lib.Games)
+			}
+		}
+		lib.Games = append(lib.Games, p)
 	}
 
 	if cfg.DevDir != "" {
 		entries, err := os.ReadDir(cfg.DevDir)
 		if err != nil && !os.IsNotExist(err) {
-			return nil, err
+			return lib, err
 		}
 		for _, e := range entries {
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
@@ -173,11 +208,43 @@ func (a *App) Projects() ([]Project, error) {
 	if cfg.GameDir != "" && isProject(cfg.GameDir) {
 		add(cfg.GameDir)
 	}
-	sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
-	if list == nil {
-		list = []Project{}
+
+	if lib.Joined {
+		repos, err := forge.New(cfg.ForgeURL, cfg.Token).ListOrgRepos(cfg.Org)
+		if err != nil {
+			lib.Problem = "Could not reach the server, so only the games on this computer are shown."
+		}
+		for _, r := range repos {
+			if i, ok := byRepo[repoKey(r.CloneURL)]; ok {
+				lib.Games[i].Description = r.Description
+				continue
+			}
+			lib.Games = append(lib.Games, Project{
+				Name:        tidyName(r.Name),
+				CloneURL:    r.CloneURL,
+				Description: r.Description,
+			})
+		}
 	}
-	return list, nil
+
+	sort.SliceStable(lib.Games, func(i, j int) bool {
+		return strings.ToLower(lib.Games[i].Name) < strings.ToLower(lib.Games[j].Name)
+	})
+	return lib, nil
+}
+
+// joined reports whether this computer has an account on a server.
+func joined(cfg *config.Config) bool {
+	return cfg.ForgeURL != "" && cfg.Token != "" && cfg.Org != ""
+}
+
+// repoKey is "owner/repo" in lower case, for matching folders to the server.
+func repoKey(u string) string {
+	owner, repo, err := forge.SplitRepoURL(u)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(owner + "/" + repo)
 }
 
 func isProject(dir string) bool {
@@ -202,7 +269,11 @@ func projectName(dir string) string {
 			}
 		}
 	}
-	base := filepath.Base(dir)
+	return tidyName(filepath.Base(dir))
+}
+
+// tidyName turns "space_race" into "Space Race".
+func tidyName(base string) string {
 	words := strings.FieldsFunc(base, func(r rune) bool { return r == '_' || r == '-' || r == ' ' })
 	for i, w := range words {
 		words[i] = strings.ToUpper(w[:1]) + w[1:]
@@ -220,48 +291,71 @@ func (a *App) OpenProject(dir string) error {
 	}
 	cfg := a.config()
 	cfg.GameDir = dir
+	game.SyncRepo(cfg)
 	return cfg.Save()
 }
 
-// JoinProject redeems an invite and downloads the game into the dev folder.
-func (a *App) JoinProject(invite, name string) (Project, error) {
+// JoinServer redeems an invite: it makes this person an account on the
+// group's server, so every game there shows up under Projects.
+func (a *App) JoinServer(invite, name string) error {
 	cfg := a.config()
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return Project{}, fmt.Errorf("type your name")
+		name = cfg.Name
 	}
-	if cfg.DevDir == "" {
-		return Project{}, fmt.Errorf("finish setup first")
+	if name == "" {
+		return fmt.Errorf("type your name")
 	}
 	server, code, err := join.ParseInvite(strings.TrimSpace(invite), cfg.ServerURL)
 	if err != nil {
-		return Project{}, err
+		return err
 	}
 	resp, err := join.Join(server, code, name)
 	if err != nil {
-		return Project{}, fmt.Errorf("could not join: %v", err)
+		return fmt.Errorf("could not join: %v", err)
+	}
+	if err := game.ConfigureCredentials(resp.ForgeURL, resp.User, resp.Token); err != nil {
+		return fmt.Errorf("could not store git credentials: %v", err)
 	}
 	cfg.Name = name
 	cfg.ServerURL = server
 	cfg.ForgeURL = resp.ForgeURL
-	cfg.RepoURL = resp.RepoURL
 	cfg.Token = resp.Token
 	cfg.ForgeUser = resp.User
-	if err := game.ConfigureCredentials(resp.ForgeURL, resp.User, resp.Token); err != nil {
-		return Project{}, fmt.Errorf("could not store git credentials: %v", err)
+	cfg.Org = resp.Org
+	if cfg.Org == "" && resp.RepoURL != "" {
+		// an older server hands out one game: its owner is the org
+		cfg.Org, _, _ = forge.SplitRepoURL(resp.RepoURL)
 	}
+	game.SyncRepo(cfg)
+	return cfg.Save()
+}
 
-	dir := filepath.Join(cfg.DevDir, strings.TrimSuffix(path.Base(resp.RepoURL), ".git"))
+// Download gets a game from the server into the dev folder and opens it.
+func (a *App) Download(cloneURL string) (Project, error) {
+	cfg := a.config()
+	if cfg.DevDir == "" {
+		return Project{}, fmt.Errorf("finish setup first")
+	}
+	_, repo, err := forge.SplitRepoURL(cloneURL)
+	if err != nil {
+		return Project{}, err
+	}
+	dir := filepath.Join(cfg.DevDir, repo)
 	if !game.IsRepo(dir) {
-		if _, err := game.GitOut(cfg.DevDir, "clone", resp.RepoURL, dir); err != nil {
+		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
+			return Project{}, fmt.Errorf("%s already exists and is not this game", dir)
+		}
+		if err := game.GitRun(cfg.DevDir, "clone", cloneURL, dir); err != nil {
 			return Project{}, fmt.Errorf("could not download the game: %v", err)
 		}
 	}
 	cfg.GameDir = dir
+	game.SyncRepo(cfg)
 	if err := cfg.Save(); err != nil {
 		return Project{}, err
 	}
-	return Project{Name: projectName(dir), Dir: dir}, nil
+	return Project{Name: projectName(dir), Dir: dir, CloneURL: cloneURL}, nil
 }
 
 // ---- the open project ----
@@ -445,11 +539,16 @@ func (a *App) Build(taskID string) (string, error) {
 		msg = "Installing " + t.Name + ", then opening it..."
 	}
 
-	env := append(os.Environ(),
-		"PATH="+game.PathWithExtras(),
-		"COLLAB_TASK="+taskID,
-		"COLLAB_USER="+a.name(),
-	)
+	var task *tasks.Task
+	if taskID != "" {
+		task = tasks.Find(a.Tasks(), taskID)
+	}
+	if err := tasks.WriteBrief(cfg.GameDir, task); err != nil {
+		return "", fmt.Errorf("could not write the task brief: %v", err)
+	}
+
+	env := append(os.Environ(), "PATH="+game.PathWithExtras())
+	env = append(env, game.HarnessEnv(cfg, a.name(), taskID)...)
 	if err := openTerminal(cfg.GameDir, line, env); err != nil {
 		return "", err
 	}

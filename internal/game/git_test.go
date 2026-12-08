@@ -1,6 +1,8 @@
 package game
 
 import (
+	"collab/internal/config"
+
 	"os/exec"
 	"testing"
 )
@@ -34,5 +36,16 @@ func TestHistory(t *testing.T) {
 	}
 	if c.Body != "- can be set in game menu\n- uses same system as arrow keys" {
 		t.Fatalf("body = %q", c.Body)
+	}
+}
+
+func TestSyncRepoMigratesOldJoin(t *testing.T) {
+	cfg := &config.Config{ForgeURL: "https://git.example.com", Token: "t", RepoURL: "https://git.example.com/studio/game.git"}
+	SyncRepo(cfg)
+	if cfg.Org != "studio" {
+		t.Fatalf("org = %q", cfg.Org)
+	}
+	if cfg.RepoURL != "" {
+		t.Fatalf("no game open, but repo = %q", cfg.RepoURL)
 	}
 }

@@ -1,5 +1,6 @@
 // Package server implements the join endpoint: invite in, forge account
-// and token out.
+// and token out. Every member joins one team in one organization, so they
+// can see and work on every game in it.
 package server
 
 import (
@@ -24,13 +25,15 @@ var ErrNameTaken = errors.New("name already taken")
 type Forge interface {
 	CreateUser(ctx context.Context, username, displayName string) error
 	CreateToken(ctx context.Context, username string) (string, error)
+	// AddMember puts the user in the team that can work on every game.
+	AddMember(ctx context.Context, username string) error
 }
 
-// Config holds the URLs handed back to the launcher.
+// Config holds what is handed back to the launcher.
 type Config struct {
 	PublicURL string
 	ForgeURL  string
-	RepoURL   string
+	Org       string // the forge organization that holds every game
 }
 
 // Server handles join requests.
@@ -100,6 +103,13 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := s.Forge.AddMember(ctx, username); err != nil {
+		s.Invites.Release(req.Invite)
+		log.Printf("join: add %q to the team: %v", username, err)
+		writeError(w, http.StatusInternalServerError, "could not add you to the team")
+		return
+	}
+
 	token, err := s.Forge.CreateToken(ctx, username)
 	if err != nil {
 		s.Invites.Release(req.Invite)
@@ -112,7 +122,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		"user":      username,
 		"token":     token,
 		"forge_url": s.Config.ForgeURL,
-		"repo_url":  s.Config.RepoURL,
+		"org":       s.Config.Org,
 	})
 }
 

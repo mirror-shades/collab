@@ -9,11 +9,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"collab/internal/config"
 )
 
 // Git runs a git command with the terminal attached.
 func Git(dir string, args ...string) error {
-	cmd := exec.Command("git", args...)
+	cmd := Quiet(exec.Command("git", args...))
 	cmd.Dir = dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
@@ -21,10 +23,34 @@ func Git(dir string, args ...string) error {
 
 // GitOut runs a git command and returns its trimmed output.
 func GitOut(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	cmd := Quiet(exec.Command("git", args...))
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
+}
+
+// GitRun runs a git command without a terminal. On failure the error
+// carries what git printed, so a window can show it.
+func GitRun(dir string, args ...string) error {
+	cmd := Quiet(exec.Command("git", args...))
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("%s", lastLines(msg, 4))
+		}
+		return err
+	}
+	return nil
+}
+
+// lastLines keeps the end of a long message.
+func lastLines(s string, n int) string {
+	lines := strings.Split(s, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // IsRepo reports whether dir is inside a git work tree.
@@ -98,7 +124,7 @@ func Head(dir string) string {
 
 // Clone downloads the game into dir.
 func Clone(repoURL, dir string) error {
-	cmd := exec.Command("git", "clone", repoURL, dir)
+	cmd := Quiet(exec.Command("git", "clone", repoURL, dir))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }
@@ -130,7 +156,7 @@ func ConfigureCredentials(forgeURL, username, token string) error {
 		}
 	}
 
-	cmd := exec.Command("git", "credential", "approve")
+	cmd := Quiet(exec.Command("git", "credential", "approve"))
 	cmd.Stdin = strings.NewReader(fmt.Sprintf(
 		"protocol=%s\nhost=%s\nusername=%s\npassword=%s\n\n",
 		u.Scheme, u.Host, username, token))
@@ -190,4 +216,44 @@ func stripTrailers(body string) string {
 func FetchQuiet(dir string) error {
 	_, err := GitOut(dir, "fetch", "--prune", "--quiet")
 	return err
+}
+
+// RemoteURL is where the folder's origin points, or "".
+func RemoteURL(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	out, err := GitOut(dir, "remote", "get-url", "origin")
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+// SameHost reports whether two URLs are on the same server.
+func SameHost(a, b string) bool {
+	ua, err1 := url.Parse(a)
+	ub, err2 := url.Parse(b)
+	return err1 == nil && err2 == nil && ua.Host != "" && strings.EqualFold(ua.Host, ub.Host)
+}
+
+// SyncRepo points cfg.RepoURL at the open game's repository on the forge,
+// so the task board and submitting follow whichever game is open. A game
+// that is not on the forge gets "" and uses local tasks.
+func SyncRepo(cfg *config.Config) {
+	if cfg.Org == "" && cfg.RepoURL != "" {
+		// joined under the old one-game invite: the game's owner holds them all
+		if u, err := url.Parse(cfg.RepoURL); err == nil {
+			if parts := strings.Split(strings.Trim(u.Path, "/"), "/"); len(parts) >= 2 {
+				cfg.Org = parts[len(parts)-2]
+			}
+		}
+	}
+	cfg.RepoURL = ""
+	if cfg.ForgeURL == "" {
+		return
+	}
+	if u := RemoteURL(cfg.GameDir); u != "" && SameHost(u, cfg.ForgeURL) {
+		cfg.RepoURL = u
+	}
 }

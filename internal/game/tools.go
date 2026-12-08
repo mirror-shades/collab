@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"collab/internal/config"
 )
@@ -66,6 +67,16 @@ func extraBinDirs() []string {
 		if ad := os.Getenv("APPDATA"); ad != "" {
 			dirs = append(dirs, filepath.Join(ad, "npm"))
 		}
+		// where the Git installer puts git.exe
+		for _, env := range []string{"ProgramFiles", "LOCALAPPDATA"} {
+			if root := os.Getenv(env); root != "" {
+				sub := "Git"
+				if env == "LOCALAPPDATA" {
+					sub = filepath.Join("Programs", "Git")
+				}
+				dirs = append(dirs, filepath.Join(root, sub, "cmd"))
+			}
+		}
 	}
 	return dirs
 }
@@ -94,8 +105,14 @@ func Installed(name string) bool {
 // was just installed can be started in the same terminal.
 func PathWithExtras() string {
 	p := os.Getenv("PATH")
+	have := map[string]bool{}
+	for _, d := range filepath.SplitList(p) {
+		have[strings.ToLower(filepath.Clean(d))] = true
+	}
 	for _, d := range extraBinDirs() {
-		p = d + string(os.PathListSeparator) + p
+		if !have[strings.ToLower(filepath.Clean(d))] {
+			p = d + string(os.PathListSeparator) + p
+		}
 	}
 	return p
 }

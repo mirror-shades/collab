@@ -5,7 +5,6 @@
 package main
 
 import (
-	"embed"
 	"flag"
 	"fmt"
 	"os"
@@ -18,14 +17,10 @@ import (
 	"collab/internal/join"
 	"collab/internal/tasks"
 	"collab/internal/ui"
+	"collab/templates"
 )
 
 const version = "0.1.0"
-
-// templateFS holds the files copied into a new game folder by `collab init`.
-//
-//go:embed all:templates
-var templateFS embed.FS
 
 func main() {
 	ui.Init()
@@ -86,7 +81,9 @@ Usage:
 }
 
 func withConfig(fn func(*config.Config)) {
-	fn(mustConfig())
+	cfg := mustConfig()
+	game.SyncRepo(cfg) // the task board and submit follow the open game
+	fn(cfg)
 }
 
 // loadConfig reads the config without forcing setup; commands that can
@@ -201,10 +198,6 @@ func runJoin(cfg *config.Config, args []string) {
 		return
 	}
 
-	if cfg.GameDir == "" {
-		home, _ := os.UserHomeDir()
-		cfg.GameDir = ui.Prompt("Game folder", filepath.Join(home, "Documents", "MyGame"))
-	}
 	if cfg.Name == "" {
 		cfg.Name = ui.Prompt("Your name", "")
 	}
@@ -222,25 +215,57 @@ func runJoin(cfg *config.Config, args []string) {
 
 	cfg.ServerURL = server
 	cfg.ForgeURL = resp.ForgeURL
-	cfg.RepoURL = resp.RepoURL
 	cfg.Token = resp.Token
 	cfg.ForgeUser = resp.User
+	cfg.Org = resp.Org
 
 	if err := game.ConfigureCredentials(resp.ForgeURL, resp.User, resp.Token); err != nil {
 		ui.Warn("could not store git credentials: %v", err)
 	}
 
-	switch {
-	case game.IsRepo(cfg.GameDir):
-		ui.Info("The game is already here.")
-	case isDirEmpty(cfg.GameDir):
-		ui.Info("Getting the game...")
-		if err := game.Clone(resp.RepoURL, cfg.GameDir); err != nil {
-			ui.Error("could not get the game: %v", err)
-			return
+	// pick a game to download: older servers name one, newer ones list all
+	repoURL := resp.RepoURL
+	if cfg.Org == "" && repoURL != "" {
+		cfg.Org, _, _ = forge.SplitRepoURL(repoURL)
+	}
+	if resp.Org != "" {
+		repos, err := forge.New(cfg.ForgeURL, cfg.Token).ListOrgRepos(cfg.Org)
+		switch {
+		case err != nil:
+			ui.Warn("could not list the games: %v", err)
+		case len(repos) == 0:
+			ui.Info("There are no games on the server yet.")
+		default:
+			names := make([]string, len(repos))
+			for i, r := range repos {
+				names[i] = r.Name
+			}
+			repoURL = repos[ui.Choose("Which game", names, 0)].CloneURL
 		}
-	default:
-		ui.Warn("%s is not empty and is not a game folder; skipping download.", cfg.GameDir)
+	}
+
+	if repoURL != "" {
+		_, repo, _ := forge.SplitRepoURL(repoURL)
+		base := cfg.DevDir
+		if base == "" {
+			home, _ := os.UserHomeDir()
+			base = filepath.Join(home, "Documents")
+		}
+		dir := ui.Prompt("Game folder", filepath.Join(base, repo))
+		switch {
+		case game.IsRepo(dir):
+			ui.Info("The game is already here.")
+			cfg.GameDir = dir
+		case isDirEmpty(dir):
+			ui.Info("Getting the game...")
+			if err := game.Clone(repoURL, dir); err != nil {
+				ui.Error("could not get the game: %v", err)
+				return
+			}
+			cfg.GameDir = dir
+		default:
+			ui.Warn("%s is not empty and is not a game folder; skipping download.", dir)
+		}
 	}
 
 	if cfg.Harness == "" {
@@ -277,22 +302,16 @@ func runInit(cfg *config.Config) {
 		return
 	}
 
-	for _, name := range []string{"AGENTS.md", ".gitignore"} {
-		dest := filepath.Join(cfg.GameDir, name)
-		if _, err := os.Stat(dest); err == nil {
+	wrote, err := templates.Copy(cfg.GameDir)
+	for _, name := range templates.Files {
+		if contains(wrote, name) {
+			ui.Success("wrote %s", name)
+		} else if err == nil {
 			ui.Dim("kept existing %s", name)
-			continue
 		}
-		b, err := templateFS.ReadFile("templates/game/" + name)
-		if err != nil {
-			ui.Error("missing template %s: %v", name, err)
-			continue
-		}
-		if err := os.WriteFile(dest, b, 0o644); err != nil {
-			ui.Error("could not write %s: %v", name, err)
-			continue
-		}
-		ui.Success("wrote %s", name)
+	}
+	if err != nil {
+		ui.Error("%v", err)
 	}
 
 	if !game.IsRepo(cfg.GameDir) {
@@ -560,6 +579,9 @@ func runDev(cfg *config.Config) {
 		ui.Warn("the game folder is not a git repository yet; the assistant may not be able to submit.")
 	}
 
+	if err := tasks.WriteBrief(cfg.GameDir, &t); err != nil {
+		ui.Warn("could not write the task brief: %v", err)
+	}
 	if err := game.RunHarness(cfg, t.ID); err != nil {
 		ui.Error("assistant exited: %v", err)
 		return
@@ -631,4 +653,13 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }

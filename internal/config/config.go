@@ -20,7 +20,8 @@ type Config struct {
 	ForgeUser  string `json:"forge_user,omitempty"`
 	ServerURL  string `json:"server_url,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
-	RepoURL    string `json:"repo_url,omitempty"`
+	Org        string `json:"org,omitempty"`      // forge organization with every game
+	RepoURL    string `json:"repo_url,omitempty"` // the open game's repo, from its origin remote
 	Token      string `json:"token,omitempty"`
 	TaskID     string `json:"current_task"`
 }

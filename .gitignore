@@ -33,3 +33,6 @@ desktop.ini
 # local data
 /data/
 *.log
+
+# desktop app build output (build.ps1)
+/dist/

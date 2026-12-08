@@ -118,6 +118,52 @@ func (c *Client) CurrentUser() (*User, error) {
 	return &u, nil
 }
 
+// Repo is one game on the forge.
+type Repo struct {
+	Name        string `json:"name"`
+	FullName    string `json:"full_name"`
+	Description string `json:"description"`
+	CloneURL    string `json:"clone_url"`
+	Empty       bool   `json:"empty"`
+	Updated     string `json:"updated_at"`
+}
+
+// ListOrgRepos returns every repository in an organization the token can see.
+func (c *Client) ListOrgRepos(org string) ([]Repo, error) {
+	const limit = 50
+	var all []Repo
+	for page := 1; page <= 20; page++ {
+		var batch []Repo
+		path := fmt.Sprintf("/orgs/%s/repos?limit=%d&page=%d", url.PathEscape(org), limit, page)
+		if err := c.do(http.MethodGet, path, nil, &batch); err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < limit {
+			break
+		}
+	}
+	return all, nil
+}
+
+// CreateOrgRepo makes a new private repository in an organization, with a
+// first commit on main so it can be cloned and pushed to straight away.
+func (c *Client) CreateOrgRepo(org, name, description string) (*Repo, error) {
+	var r Repo
+	err := c.do(http.MethodPost, "/orgs/"+url.PathEscape(org)+"/repos", map[string]any{
+		"name":           name,
+		"description":    description,
+		"private":        true,
+		"auto_init":      true,
+		"default_branch": "main",
+		"readme":         "Default",
+	}, &r)
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
 // ListIssues returns the open and closed issues (pull requests excluded).
 func (c *Client) ListIssues(owner, repo string) ([]Issue, error) {
 	var out []Issue

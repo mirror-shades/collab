@@ -1,7 +1,9 @@
 # Join API
 
 The only endpoint friends' machines talk to directly. It turns an invite code
-into a forge account, a token, and the repo location. The forge admin key
+into a forge account in the group's organization, and a token. The account
+joins the organization's `members` team, which can work on every game
+there and create new ones. The forge admin key
 never leaves the server.
 
 ## `POST /api/join`
@@ -22,7 +24,7 @@ Success `200`:
   "user": "sam",
   "token": "forge-personal-access-token",
   "forge_url": "https://git.example.com",
-  "repo_url": "https://git.example.com/studio/mygame.git"
+  "org": "games"
 }
 ```
 
@@ -37,7 +39,10 @@ Errors (JSON `{"error": "..."}`):
 | 500 | server or forge failure |
 
 Invites are single-use and expire. The client stores the token and hands it
-to git's credential helper, then clones `repo_url`.
+to git's credential helper. The app then lists the organization's
+repositories (`GET /api/v1/orgs/{org}/repos`) and downloads a game when the
+person clicks it. Older servers sent `repo_url` (one game) instead of `org`;
+the app still accepts that and treats the repo's owner as the organization.
 
 ## Server sketch
 
@@ -64,6 +69,10 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
         writeErr(w, http.StatusConflict, "name already taken")
         return
     }
+    if err := s.forge.AddMember(r.Context(), username); err != nil { // the members team
+        writeErr(w, http.StatusInternalServerError, "could not add you to the team")
+        return
+    }
     token, err := s.forge.CreateToken(r.Context(), username)
     if err != nil {
         writeErr(w, http.StatusInternalServerError, "could not create token")
@@ -75,7 +84,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
         "user":      username,
         "token":     token,
         "forge_url": s.publicURL,
-        "repo_url":  s.repoURL,
+        "org":       s.org,
     })
 }
 ```
@@ -86,5 +95,6 @@ Notes:
   people can't redeem the same code.
 - `slug` must handle collisions (`sam`, `sam-2`) and reserved names.
 - Rate-limit by IP; invites are the only credential.
-- The forge token should be scoped to the one repository, not admin.
+- The member's token has repository, issue and organization scopes (to list
+  and create games) and read:user; never admin.
 - Everything here is stdlib + the forge's HTTP API; no extra services.

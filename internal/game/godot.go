@@ -41,7 +41,7 @@ func Play(godot, dir string) error {
 // PlayDetached starts the game without attaching the terminal (for the
 // desktop window, which has no console).
 func PlayDetached(godot, dir string) error {
-	return exec.Command(godot, "--path", dir).Start()
+	return Quiet(exec.Command(godot, "--path", dir)).Start()
 }
 
 type release struct {

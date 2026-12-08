@@ -131,9 +131,9 @@ Done. Next steps:
        --password '<a strong password>' --must-change-password=false \\
        --config /etc/forgejo/app.ini
 
-4. Open https://${HOSTNAME_ARG}/ , log in, create the game repository
-   (LFS is on), then Settings > Applications > Generate token for the
-   join server.
+4. Open https://${HOSTNAME_ARG}/ , log in, then Settings > Applications >
+   Generate token (admin + organization scopes, read and write) for the
+   join server. It creates the games organization itself.
 
 5. Deploy the join server (see deploy/README.md).
 

@@ -16,7 +16,8 @@ type Response struct {
 	User     string `json:"user"`
 	Token    string `json:"token"`
 	ForgeURL string `json:"forge_url"`
-	RepoURL  string `json:"repo_url"`
+	Org      string `json:"org"`                // where every game lives
+	RepoURL  string `json:"repo_url,omitempty"` // older servers: the one game
 }
 
 // ParseInvite accepts either a bare invite code or a full join link such
@@ -39,7 +40,8 @@ func ParseInvite(arg, fallbackServer string) (server, code string, err error) {
 	return strings.TrimRight(fallbackServer, "/"), arg, nil
 }
 
-// Join exchanges an invite code for a user, token and repo location.
+// Join exchanges an invite code for a user, token and the organization
+// that holds the games.
 func Join(serverURL, invite, name string) (*Response, error) {
 	body, err := json.Marshal(map[string]string{"invite": invite, "name": name})
 	if err != nil {
@@ -68,7 +70,7 @@ func Join(serverURL, invite, name string) (*Response, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return nil, err
 	}
-	if out.Token == "" || out.RepoURL == "" {
+	if out.Token == "" || out.ForgeURL == "" || (out.Org == "" && out.RepoURL == "") {
 		return nil, fmt.Errorf("server sent an incomplete response")
 	}
 	return &out, nil

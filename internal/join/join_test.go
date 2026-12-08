@@ -52,7 +52,7 @@ func TestJoin(t *testing.T) {
 			User:     "sam",
 			Token:    "tok",
 			ForgeURL: "https://forge.example.com",
-			RepoURL:  "https://forge.example.com/studio/game.git",
+			Org:      "studio",
 		})
 	}))
 	defer srv.Close()
@@ -61,7 +61,7 @@ func TestJoin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.User != "sam" || resp.Token != "tok" || resp.RepoURL == "" {
+	if resp.User != "sam" || resp.Token != "tok" || resp.Org != "studio" {
 		t.Fatalf("unexpected response: %+v", resp)
 	}
 }

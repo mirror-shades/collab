@@ -14,6 +14,7 @@ import (
 
 type fakeForge struct {
 	created   []string
+	members   []string
 	failName  bool
 	failToken bool
 }
@@ -23,6 +24,11 @@ func (f *fakeForge) CreateUser(ctx context.Context, username, displayName string
 		return ErrNameTaken
 	}
 	f.created = append(f.created, username)
+	return nil
+}
+
+func (f *fakeForge) AddMember(ctx context.Context, username string) error {
+	f.members = append(f.members, username)
 	return nil
 }
 
@@ -43,7 +49,7 @@ func newTestServer(t *testing.T, limiter *Limiter) (*Server, *InviteStore, *fake
 	s := New(invites, ff, Config{
 		PublicURL: "http://join.test",
 		ForgeURL:  "http://forge.test",
-		RepoURL:   "http://forge.test/studio/game.git",
+		Org:       "studio",
 	}, limiter)
 	return s, invites, ff
 }
@@ -58,7 +64,7 @@ func postJoin(t *testing.T, h http.Handler, body string) *httptest.ResponseRecor
 }
 
 func TestJoinCreatesUser(t *testing.T) {
-	s, invites, _ := newTestServer(t, nil)
+	s, invites, ff := newTestServer(t, nil)
 	inv, err := invites.Create(time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -76,13 +82,16 @@ func TestJoinCreatesUser(t *testing.T) {
 	if resp["user"] != "sam" || resp["token"] != "tok-sam" {
 		t.Fatalf("response = %v", resp)
 	}
-	if resp["repo_url"] != "http://forge.test/studio/game.git" || resp["forge_url"] != "http://forge.test" {
+	if resp["org"] != "studio" || resp["forge_url"] != "http://forge.test" {
 		t.Fatalf("response = %v", resp)
 	}
 
 	// Invites are single use.
 	if rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Sam!"}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("second use status = %d", rec.Code)
+	}
+	if len(ff.members) != 1 || ff.members[0] != "sam" {
+		t.Fatalf("team members = %v", ff.members)
 	}
 }
 

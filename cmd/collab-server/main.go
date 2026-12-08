@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -42,7 +43,7 @@ Environment (flags win):
   COLLAB_DATA          data folder (default data)
   COLLAB_PUBLIC_URL    public URL of this server
   COLLAB_FORGE_URL     forge URL (defaults to the public URL)
-  COLLAB_REPO_URL      game repository URL
+  COLLAB_ORG           forge organization that holds the games (default games)
   FORGE_ADMIN_TOKEN    forge admin token
 `)
 }
@@ -60,12 +61,12 @@ func serve(args []string) {
 	dataDir := fs.String("data", env("COLLAB_DATA", "data"), "data folder")
 	publicURL := fs.String("public-url", env("COLLAB_PUBLIC_URL", "http://127.0.0.1:8080"), "public URL of this server")
 	forgeURL := fs.String("forge-url", env("COLLAB_FORGE_URL", ""), "forge URL (defaults to public-url)")
-	repoURL := fs.String("repo-url", env("COLLAB_REPO_URL", ""), "game repository URL")
+	org := fs.String("org", env("COLLAB_ORG", "games"), "forge organization that holds every game")
 	adminToken := fs.String("admin-token", env("FORGE_ADMIN_TOKEN", ""), "forge admin token")
 	fs.Parse(args)
 
-	if *repoURL == "" || *adminToken == "" {
-		log.Fatal("repo-url and admin-token are required")
+	if *adminToken == "" {
+		log.Fatal("admin-token is required")
 	}
 	if *forgeURL == "" {
 		*forgeURL = *publicURL
@@ -76,10 +77,18 @@ func serve(args []string) {
 		log.Fatal(err)
 	}
 
+	forge := server.NewForgejo(*forgeURL, *adminToken, *org)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	if err := forge.EnsureOrg(ctx); err != nil {
+		log.Fatalf("forge setup: %v", err)
+	}
+	cancel()
+	log.Printf("members join the %q team of %s/%s", server.TeamName, *forgeURL, *org)
+
 	s := server.New(
 		invites,
-		server.NewForgejo(*forgeURL, *adminToken),
-		server.Config{PublicURL: *publicURL, ForgeURL: *forgeURL, RepoURL: *repoURL},
+		forge,
+		server.Config{PublicURL: *publicURL, ForgeURL: *forgeURL, Org: *org},
 		server.NewLimiter(10, 10*time.Minute),
 	)
 
