@@ -255,7 +255,9 @@ func loadIssues(cfg *config.Config, c *forge.Client) ([]Task, error) {
 
 	out := make([]Task, 0, len(issues))
 	for _, i := range issues {
-		if len(i.PullRequest) > 0 {
+		// Forgejo sends "pull_request": null for plain issues, so only a
+		// non-nil pointer means this is really a pull request.
+		if i.PullRequest != nil {
 			continue
 		}
 		t := Task{

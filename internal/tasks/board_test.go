@@ -17,7 +17,7 @@ func TestIssueBoard(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/studio/game/issues":
 			json.NewEncoder(w).Encode([]map[string]any{
-				{"number": 3, "title": "snappier jump", "state": "open", "assignees": []map[string]string{{"login": "sam"}}},
+				{"number": 3, "title": "snappier jump", "state": "open", "pull_request": nil, "assignees": []map[string]string{{"login": "sam"}}},
 				{"number": 5, "title": "a pull request", "state": "open", "pull_request": map[string]any{}},
 				{"number": 6, "title": "old thing", "state": "closed"},
 			})

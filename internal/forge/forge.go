@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,12 +37,12 @@ type User struct {
 
 // Issue is one task on the board.
 type Issue struct {
-	Number      int             `json:"number"`
-	Title       string          `json:"title"`
-	Body        string          `json:"body"`
-	State       string          `json:"state"`
-	Assignees   []*User         `json:"assignees"`
-	PullRequest json.RawMessage `json:"pull_request"`
+	Number      int              `json:"number"`
+	Title       string           `json:"title"`
+	Body        string           `json:"body"`
+	State       string           `json:"state"`
+	Assignees   []*User          `json:"assignees"`
+	PullRequest *json.RawMessage `json:"pull_request"`
 }
 
 // New builds a client for a forge URL and token.
@@ -152,6 +154,48 @@ func (c *Client) EditIssue(owner, repo string, index int, patch map[string]any) 
 		return nil, err
 	}
 	return &issue, nil
+}
+
+// IssueComment is one comment on an issue.
+type IssueComment struct {
+	ID       int64  `json:"id"`
+	Body     string `json:"body"`
+	User     *User  `json:"user"`
+	IssueURL string `json:"issue_url"`
+}
+
+// Issue is the number of the issue this comment belongs to, read from the
+// end of IssueURL (".../issues/12"), or 0 when it cannot be read.
+func (c IssueComment) Issue() int {
+	i := strings.LastIndex(c.IssueURL, "/issues/")
+	if i < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(c.IssueURL[i+len("/issues/"):])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// ListRepoComments returns the comments on every issue in the repo, oldest
+// first, stopping after maxPages pages of 50.
+func (c *Client) ListRepoComments(owner, repo string, maxPages int) ([]IssueComment, error) {
+	const limit = 50
+	var all []IssueComment
+	for page := 1; page <= maxPages; page++ {
+		var batch []IssueComment
+		path := fmt.Sprintf("/repos/%s/%s/issues/comments?limit=%d&page=%d", owner, repo, limit, page)
+		if err := c.do(http.MethodGet, path, nil, &batch); err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < limit {
+			break
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].ID < all[j].ID })
+	return all, nil
 }
 
 // CommentIssue adds a comment to an issue.
