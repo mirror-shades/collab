@@ -44,6 +44,28 @@ repositories (`GET /api/v1/orgs/{org}/repos`) and downloads a game when the
 person clicks it. Older servers sent `repo_url` (one game) instead of `org`;
 the app still accepts that and treats the repo's owner as the organization.
 
+## `POST /api/refresh`
+
+Swaps a member's token for one with the scopes the app needs now. Tokens
+keep the scopes they were made with, so people who joined before the app
+needed a scope get it this way instead of joining again. The app calls it
+by itself when the forge refuses a token for a missing scope, then retries.
+
+Request: `{"user": "sam", "token": "the-current-token"}`. Success `200` is
+the same shape as `/api/join`. `403` means the token is dead or not that
+user's; `404` means the server predates this endpoint.
+
+The server proves the token is theirs before issuing a new one:
+
+1. `GET /api/v1/user` with the token. `200` names the owner. `403` (no
+   `read:user` scope) means it is valid but cannot say whose. `401` means
+   it is dead.
+2. As admin, set the user a fresh random password (members never use it),
+   then list their tokens with it. One of them must end in the same eight
+   characters as the presented token.
+3. Mint `collab-launcher-<time>` with the current scopes and delete the
+   old token.
+
 ## Server sketch
 
 ```go

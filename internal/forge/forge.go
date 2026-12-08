@@ -5,6 +5,7 @@ package forge
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,6 +45,11 @@ type Issue struct {
 	Assignees   []*User          `json:"assignees"`
 	PullRequest *json.RawMessage `json:"pull_request"`
 }
+
+// Refresh, when set, gets a new token after the forge refuses the current
+// one for missing a scope. It is given the token that was refused, and the
+// request is retried once with what it returns.
+var Refresh func(old string) (string, error)
 
 // New builds a client for a forge URL and token.
 func New(baseURL, token string) *Client {
@@ -252,6 +258,25 @@ func (c *Client) CommentIssue(owner, repo string, index int, body string) error 
 }
 
 func (c *Client) do(method, path string, in, out any) error {
+	err := c.send(method, path, in, out)
+	var se *scopeError
+	if Refresh == nil || !errors.As(err, &se) {
+		return err
+	}
+	token, rerr := Refresh(c.Token)
+	if rerr != nil {
+		return fmt.Errorf("%v (and getting new access from the server failed: %v)", err, rerr)
+	}
+	c.Token = token
+	return c.send(method, path, in, out)
+}
+
+// scopeError is the forge refusing a token that lacks a scope.
+type scopeError struct{ msg string }
+
+func (e *scopeError) Error() string { return e.msg }
+
+func (c *Client) send(method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -288,6 +313,9 @@ func (c *Client) do(method, path string, in, out any) error {
 		}
 		if e.Message == "" {
 			e.Message = resp.Status
+		}
+		if resp.StatusCode == http.StatusForbidden && strings.Contains(e.Message, "required scope") {
+			return &scopeError{e.Message}
 		}
 		return fmt.Errorf("%s", e.Message)
 	}

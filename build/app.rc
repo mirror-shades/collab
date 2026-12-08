@@ -1,5 +1,5 @@
 // Windows resources for collab.exe: icon, manifest, version info.
-// build.ps1 compiles this into rsrc_windows_amd64.syso with windres.
+// build.go compiles this into rsrc_windows_amd64.syso with windres.
 1 ICON "appicon.ico"
 1 24 "app.manifest"
 

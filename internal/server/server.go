@@ -21,12 +21,18 @@ var ErrInvalidInvite = errors.New("invalid invite")
 // ErrNameTaken means the forge already has a user with that name.
 var ErrNameTaken = errors.New("name already taken")
 
+// ErrBadToken means a token is not valid, or does not belong to the user.
+var ErrBadToken = errors.New("token not recognized")
+
 // Forge is the part of the forge the join endpoint needs.
 type Forge interface {
 	CreateUser(ctx context.Context, username, displayName string) error
 	CreateToken(ctx context.Context, username string) (string, error)
 	// AddMember puts the user in the team that can work on every game.
 	AddMember(ctx context.Context, username string) error
+	// RefreshToken checks that token belongs to username and swaps it for
+	// one with the scopes the app needs now.
+	RefreshToken(ctx context.Context, username, token string) (string, error)
 }
 
 // Config holds what is handed back to the launcher.
@@ -56,6 +62,7 @@ func New(invites *InviteStore, forge Forge, cfg Config, limiter *Limiter) *Serve
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/join", s.handleJoin)
+	mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	return mux
 }
 
@@ -120,6 +127,48 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]string{
 		"user":      username,
+		"token":     token,
+		"forge_url": s.Config.ForgeURL,
+		"org":       s.Config.Org,
+	})
+}
+
+// handleRefresh gives a member who joined earlier a new token: the app
+// asks for more scopes as it grows, and old tokens keep the old ones.
+func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	if s.Limiter != nil && !s.Limiter.Allow(clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "too many attempts")
+		return
+	}
+
+	var req struct {
+		User  string `json:"user"`
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	req.User = strings.TrimSpace(req.User)
+	req.Token = strings.TrimSpace(req.Token)
+	if req.User == "" || req.Token == "" || req.User != slug(req.User) {
+		writeError(w, http.StatusBadRequest, "user and token are required")
+		return
+	}
+
+	token, err := s.Forge.RefreshToken(r.Context(), req.User, req.Token)
+	if err != nil {
+		log.Printf("refresh: %q: %v", req.User, err)
+		if errors.Is(err, ErrBadToken) {
+			writeError(w, http.StatusForbidden, "token not recognized")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not create a token")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"user":      req.User,
 		"token":     token,
 		"forge_url": s.Config.ForgeURL,
 		"org":       s.Config.Org,

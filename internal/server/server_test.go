@@ -39,6 +39,40 @@ func (f *fakeForge) CreateToken(ctx context.Context, username string) (string, e
 	return "tok-" + username, nil
 }
 
+func (f *fakeForge) RefreshToken(ctx context.Context, username, token string) (string, error) {
+	if token != "old-"+username {
+		return "", ErrBadToken
+	}
+	return "new-" + username, nil
+}
+
+func TestRefresh(t *testing.T) {
+	s, _, _ := newTestServer(t, nil)
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/refresh", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := post(`{"user":"sam","token":"old-sam"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	var resp map[string]string
+	json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp["token"] != "new-sam" || resp["user"] != "sam" || resp["org"] != "studio" {
+		t.Fatalf("resp = %v", resp)
+	}
+
+	if rec := post(`{"user":"sam","token":"old-kim"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("someone else's token: status = %d", rec.Code)
+	}
+	if rec := post(`{"user":"../admin","token":"old-sam"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("odd user name: status = %d", rec.Code)
+	}
+}
+
 func newTestServer(t *testing.T, limiter *Limiter) (*Server, *InviteStore, *fakeForge) {
 	t.Helper()
 	invites, err := OpenInvites(filepath.Join(t.TempDir(), "invites.json"))

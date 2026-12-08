@@ -127,9 +127,6 @@
         />
         <button onclick={create} disabled={!!busy || !gameName.trim()}>{busy === 'create' ? 'Creating...' : 'Create'}</button>
       </div>
-      <p class="hint">
-        {#if lib.joined}Everyone on {lib.server} will see it.{:else}It stays on this computer.{/if}
-      </p>
     {/if}
 
     {#if joining}

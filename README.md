@@ -42,15 +42,15 @@ docs/join-api.md            the join contract
 Needs Go 1.26+ (the toolchain downloads automatically) and Node.js. The
 app is one double-clickable `dist\collab.exe`:
 
-```powershell
-.\build.ps1             # build it
-.\build.ps1 -Shortcut   # build it and put a shortcut on your desktop
+```sh
+go run build.go             # build it
+go run build.go -shortcut   # build it and put a shortcut on your desktop
 ```
 
 The exe has no console window and carries its own icon
 (`build/app.rc`, compiled into `rsrc_windows_amd64.syso`). Plain
 `go build` does not work for the app: Wails needs its build tags, which
-`build.ps1` passes.
+`build.go` passes, and it builds the window first.
 Send that one file to friends: on first run, Setup asks their name, checks
 for Git (and installs it with winget if missing), and offers a desktop
 shortcut.

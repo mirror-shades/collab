@@ -33,5 +33,5 @@ desktop.ini
 /data/
 *.log
 
-# app build output (build.ps1)
+# app build output (go run build.go)
 /dist/

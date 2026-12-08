@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -25,6 +26,8 @@ import (
 type App struct {
 	ctx context.Context
 	cfg *config.Config
+
+	refreshMu sync.Mutex
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -35,6 +38,39 @@ func (a *App) startup(ctx context.Context) {
 		game.SyncRepo(cfg)
 		a.cfg = cfg
 	}
+	forge.Refresh = a.refreshToken
+}
+
+// refreshToken asks the join server for a new token when the forge
+// refuses old for a missing scope: people who joined before the app
+// needed that scope keep working without joining again.
+func (a *App) refreshToken(old string) (string, error) {
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+
+	cfg := a.config()
+	if cfg.Token != "" && cfg.Token != old {
+		return cfg.Token, nil // another request already refreshed it
+	}
+	if cfg.ServerURL == "" || cfg.ForgeUser == "" {
+		return "", fmt.Errorf("this computer did not join with an invite")
+	}
+	resp, err := join.Refresh(cfg.ServerURL, cfg.ForgeUser, old)
+	if err != nil {
+		return "", err
+	}
+	if err := game.ConfigureCredentials(resp.ForgeURL, resp.User, resp.Token); err != nil {
+		return "", fmt.Errorf("could not store git credentials: %v", err)
+	}
+	cfg.Token = resp.Token
+	cfg.ForgeURL = resp.ForgeURL
+	if resp.Org != "" {
+		cfg.Org = resp.Org
+	}
+	if err := cfg.Save(); err != nil {
+		return "", err
+	}
+	return resp.Token, nil
 }
 
 func (a *App) config() *config.Config {

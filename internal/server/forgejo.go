@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -157,6 +158,11 @@ func (f *Forgejo) CreateUser(ctx context.Context, username, displayName string) 
 	return nil
 }
 
+// tokenScopes are what the app needs: repositories and issues for the
+// games, organization to list and create them, user to know who "me" is
+// on the board.
+var tokenScopes = []string{"write:repository", "write:issue", "write:organization", "read:user"}
+
 // CreateToken issues a personal access token for a friend.
 func (f *Forgejo) CreateToken(ctx context.Context, username string) (string, error) {
 	f.mu.Lock()
@@ -166,16 +172,98 @@ func (f *Forgejo) CreateToken(ctx context.Context, username string) (string, err
 		return "", fmt.Errorf("no password for %s", username)
 	}
 
+	token, err := f.mintToken(ctx, username, pw, "collab-launcher")
+	if err != nil {
+		return "", err
+	}
+
+	f.mu.Lock()
+	delete(f.passwords, username)
+	f.mu.Unlock()
+	return token, nil
+}
+
+// RefreshToken swaps a member's token for a new one with tokenScopes,
+// once it has shown that token really is theirs, and deletes the old one.
+func (f *Forgejo) RefreshToken(ctx context.Context, username, token string) (string, error) {
+	// The token itself must be live. A token with read:user says who owns
+	// it; an older one without that scope is refused with 403, not 401.
+	var me struct {
+		Login string `json:"login"`
+	}
+	err := f.request(ctx, http.MethodGet, "/api/v1/user", "token "+token, nil, &me)
+	switch {
+	case err == nil:
+		if !strings.EqualFold(me.Login, username) {
+			return "", ErrBadToken
+		}
+	case isStatus(err, http.StatusForbidden):
+		// valid, but it cannot say whose: the token list below must
+	default:
+		if isStatus(err, http.StatusUnauthorized) {
+			return "", ErrBadToken
+		}
+		return "", err
+	}
+
+	// The server forgot the member's password after joining (they never
+	// use it), so set a fresh one to act as them.
+	pw, err := randomPassword()
+	if err != nil {
+		return "", err
+	}
+	err = f.request(ctx, http.MethodPatch, "/api/v1/admin/users/"+username, "token "+f.AdminToken, map[string]any{
+		"login_name":           username,
+		"source_id":            0,
+		"password":             pw,
+		"must_change_password": false,
+	}, nil)
+	if err != nil {
+		if isStatus(err, http.StatusNotFound) {
+			return "", ErrBadToken
+		}
+		return "", fmt.Errorf("could not reset the password: %v", err)
+	}
+
+	var tokens []struct {
+		ID        int64  `json:"id"`
+		LastEight string `json:"token_last_eight"`
+	}
+	path := "/api/v1/users/" + username + "/tokens"
+	if err := f.requestBasic(ctx, http.MethodGet, path, username, pw, nil, &tokens); err != nil {
+		return "", fmt.Errorf("could not list tokens: %v", err)
+	}
+	var oldID int64
+	for _, t := range tokens {
+		if len(token) >= 8 && t.LastEight != "" && t.LastEight == token[len(token)-8:] {
+			oldID = t.ID
+		}
+	}
+	if oldID == 0 {
+		// A live token that is not on this user's list is someone else's.
+		return "", ErrBadToken
+	}
+
+	name := fmt.Sprintf("collab-launcher-%d", time.Now().Unix())
+	fresh, err := f.mintToken(ctx, username, pw, name)
+	if err != nil {
+		return "", err
+	}
+	if err := f.requestBasic(ctx, http.MethodDelete, fmt.Sprintf("%s/%d", path, oldID), username, pw, nil, nil); err != nil {
+		// the new token works either way; the old one just lingers
+		log.Printf("refresh: could not delete the old token of %q: %v", username, err)
+	}
+	return fresh, nil
+}
+
+// mintToken creates a token called name, signing in as the user.
+func (f *Forgejo) mintToken(ctx context.Context, username, pw, name string) (string, error) {
 	var out struct {
 		Token string `json:"token"`
 		SHA1  string `json:"sha1"`
 	}
 	path := "/api/v1/users/" + username + "/tokens"
-	// repositories and issues for the games, organization to list and create
-	// them, user to know who "me" is on the board
-	body := map[string]any{"name": "collab-launcher", "scopes": []string{
-		"write:repository", "write:issue", "write:organization", "read:user",
-	}}
+	body := map[string]any{"name": name, "scopes": tokenScopes}
 
 	err := f.requestBasic(ctx, http.MethodPost, path, username, pw, body, &out)
 	if err != nil {
@@ -193,10 +281,6 @@ func (f *Forgejo) CreateToken(ctx context.Context, username string) (string, err
 	if token == "" {
 		return "", fmt.Errorf("forge returned an empty token")
 	}
-
-	f.mu.Lock()
-	delete(f.passwords, username)
-	f.mu.Unlock()
 	return token, nil
 }
 

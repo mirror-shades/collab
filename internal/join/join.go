@@ -43,19 +43,32 @@ func ParseInvite(arg, fallbackServer string) (server, code string, err error) {
 // Join exchanges an invite code for a user, token and the organization
 // that holds the games.
 func Join(serverURL, invite, name string) (*Response, error) {
-	body, err := json.Marshal(map[string]string{"invite": invite, "name": name})
+	return post(serverURL, "/api/join", map[string]string{"invite": invite, "name": name})
+}
+
+// Refresh swaps a token from an earlier join for one with the scopes the
+// app needs now.
+func Refresh(serverURL, user, token string) (*Response, error) {
+	return post(serverURL, "/api/refresh", map[string]string{"user": user, "token": token})
+}
+
+func post(serverURL, path string, in map[string]string) (*Response, error) {
+	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, err
 	}
 
 	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Post(strings.TrimRight(serverURL, "/")+"/api/join", "application/json", bytes.NewReader(body))
+	resp, err := client.Post(strings.TrimRight(serverURL, "/")+path, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("the server is out of date: ask whoever runs it to update it")
+		}
 		var e struct {
 			Error string `json:"error"`
 		}

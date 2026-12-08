@@ -102,3 +102,31 @@ func TestIssueCommentIssue(t *testing.T) {
 		}
 	}
 }
+
+// A token missing a scope is swapped for a new one and the call retried.
+func TestScopeErrorRefreshes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "token new" {
+			http.Error(w, `{"message":"token does not have at least one of required scope(s): [write:organization]"}`, http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{"name":"game","clone_url":"https://forge/studio/game.git"}`))
+	}))
+	defer srv.Close()
+
+	var refused []string
+	Refresh = func(old string) (string, error) {
+		refused = append(refused, old)
+		return "new", nil
+	}
+	defer func() { Refresh = nil }()
+
+	c := New(srv.URL, "old")
+	if _, err := c.CreateOrgRepo("studio", "game", "Game"); err != nil {
+		t.Fatal(err)
+	}
+	if len(refused) != 1 || refused[0] != "old" || c.Token != "new" {
+		t.Fatalf("refused %v, token %q", refused, c.Token)
+	}
+}
