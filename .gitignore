@@ -1,0 +1,31 @@
+# frontend dependencies (restored with `npm install`)
+node_modules/
+
+# built binaries
+*.exe
+/collab
+/collab-server
+/collab-ui
+desktop/build/bin/
+
+# Go test / coverage output
+*.test
+*.out
+coverage.*
+
+# local server config (secrets)
+deploy/collab-server.env
+*.env
+!*.env.example
+
+# editors
+.vscode/
+.idea/
+*.swp
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# note: desktop/frontend/dist/ is committed on purpose: desktop/assets.go embeds it
