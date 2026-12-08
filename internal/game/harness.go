@@ -48,7 +48,6 @@ func RunHarness(cfg *config.Config, taskID string) error {
 	cmd.Env = append(os.Environ(),
 		"COLLAB_TASK="+taskID,
 		"COLLAB_USER="+cfg.Name,
-		"COLLAB_TASKS_API="+cfg.TasksAPI,
 	)
 	return cmd.Run()
 }

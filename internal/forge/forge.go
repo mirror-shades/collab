@@ -28,6 +28,21 @@ type PullRequest struct {
 	State string `json:"state"`
 }
 
+// User is a forge account.
+type User struct {
+	Login string `json:"login"`
+}
+
+// Issue is one task on the board.
+type Issue struct {
+	Number      int             `json:"number"`
+	Title       string          `json:"title"`
+	Body        string          `json:"body"`
+	State       string          `json:"state"`
+	Assignees   []*User         `json:"assignees"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
 // New builds a client for a forge URL and token.
 func New(baseURL, token string) *Client {
 	return &Client{
@@ -90,6 +105,60 @@ func (c *Client) MergePR(owner, repo string, index int) error {
 		return fmt.Errorf("%s", res.Message)
 	}
 	return nil
+}
+
+// CurrentUser returns the account the token belongs to.
+func (c *Client) CurrentUser() (*User, error) {
+	var u User
+	if err := c.do(http.MethodGet, "/user", nil, &u); err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// ListIssues returns the open and closed issues (pull requests excluded).
+func (c *Client) ListIssues(owner, repo string) ([]Issue, error) {
+	var out []Issue
+	err := c.do(http.MethodGet, fmt.Sprintf("/repos/%s/%s/issues?state=all&type=issues&limit=50", owner, repo), nil, &out)
+	return out, err
+}
+
+// GetIssue returns one issue.
+func (c *Client) GetIssue(owner, repo string, index int) (*Issue, error) {
+	var issue Issue
+	if err := c.do(http.MethodGet, fmt.Sprintf("/repos/%s/%s/issues/%d", owner, repo, index), nil, &issue); err != nil {
+		return nil, err
+	}
+	return &issue, nil
+}
+
+// CreateIssue opens a new issue.
+func (c *Client) CreateIssue(owner, repo, title, body string) (*Issue, error) {
+	var issue Issue
+	err := c.do(http.MethodPost, fmt.Sprintf("/repos/%s/%s/issues", owner, repo), map[string]any{
+		"title": title,
+		"body":  body,
+	}, &issue)
+	if err != nil {
+		return nil, err
+	}
+	return &issue, nil
+}
+
+// EditIssue patches an issue (assignees, state, title, ...).
+func (c *Client) EditIssue(owner, repo string, index int, patch map[string]any) (*Issue, error) {
+	var issue Issue
+	if err := c.do(http.MethodPatch, fmt.Sprintf("/repos/%s/%s/issues/%d", owner, repo, index), patch, &issue); err != nil {
+		return nil, err
+	}
+	return &issue, nil
+}
+
+// CommentIssue adds a comment to an issue.
+func (c *Client) CommentIssue(owner, repo string, index int, body string) error {
+	return c.do(http.MethodPost, fmt.Sprintf("/repos/%s/%s/issues/%d/comments", owner, repo, index), map[string]any{
+		"body": body,
+	}, nil)
 }
 
 func (c *Client) do(method, path string, in, out any) error {

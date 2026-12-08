@@ -175,7 +175,7 @@ func runSetup() {
 		}
 	}
 
-	cfg.TasksCSV = ui.Prompt("Tasks sheet CSV URL (optional)", cfg.TasksCSV)
+	cfg.ForgeURL = ui.Prompt("Forge URL (optional)", cfg.ForgeURL)
 
 	if err := cfg.Save(); err != nil {
 		ui.Error("could not save config: %v", err)
@@ -224,6 +224,7 @@ func runJoin(cfg *config.Config, args []string) {
 	cfg.ForgeURL = resp.ForgeURL
 	cfg.RepoURL = resp.RepoURL
 	cfg.Token = resp.Token
+	cfg.ForgeUser = resp.User
 
 	if err := game.ConfigureCredentials(resp.ForgeURL, resp.User, resp.Token); err != nil {
 		ui.Warn("could not store git credentials: %v", err)

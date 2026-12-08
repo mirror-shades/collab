@@ -17,8 +17,7 @@ type Config struct {
 	GodotPath  string `json:"godot_path"`
 	Harness    string `json:"harness"`
 	HarnessCmd string `json:"harness_cmd"`
-	TasksCSV   string `json:"tasks_csv_url"`
-	TasksAPI   string `json:"tasks_api_url"`
+	ForgeUser  string `json:"forge_user,omitempty"`
 	ServerURL  string `json:"server_url,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
 	RepoURL    string `json:"repo_url,omitempty"`

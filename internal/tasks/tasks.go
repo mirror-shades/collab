@@ -1,23 +1,21 @@
-// Package tasks reads the shared task list and claims items.
+// Package tasks is the task board.
 //
-// Tasks come from a published Google Sheet CSV when configured,
-// otherwise from a local JSON file. Writes go to a small web endpoint
-// when configured, otherwise back to the local file.
+// When a forge is configured, the board is the game repo's issue tracker.
+// Otherwise tasks live in a local JSON file.
 package tasks
 
 import (
-	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"collab/internal/config"
+	"collab/internal/forge"
 )
 
 // Task is one item on the board.
@@ -27,7 +25,7 @@ type Task struct {
 	Status    string    `json:"status"`
 	ClaimedBy string    `json:"claimed_by"`
 	Notes     string    `json:"notes"`
-	Comments  []Comment `json:"comments"`
+	Comments  []Comment `json:"comments,omitempty"`
 }
 
 // Comment is one message in a task's discussion.
@@ -39,24 +37,37 @@ type Comment struct {
 // Done reports whether a task is finished.
 func Done(t Task) bool {
 	s := strings.ToLower(t.Status)
-	return strings.Contains(s, "done") || strings.Contains(s, "complete") || strings.Contains(s, "✓")
+	return strings.Contains(s, "done") || strings.Contains(s, "complete") ||
+		strings.Contains(s, "closed") || strings.Contains(s, "✓")
 }
 
-// Load returns all tasks, from the sheet if configured, else locally.
+// Load returns all tasks.
 func Load(cfg *config.Config) ([]Task, error) {
-	if cfg.TasksCSV != "" {
-		return loadCSV(cfg.TasksCSV)
+	if c := forgeClient(cfg); c != nil {
+		return loadIssues(cfg, c)
 	}
 	return loadLocal()
 }
 
 // Create adds a new task.
 func Create(cfg *config.Config, title, author string) (Task, error) {
-	t := Task{ID: newID(), Title: title, Status: "open"}
-	if cfg.TasksAPI != "" {
-		err := post(cfg.TasksAPI, map[string]any{"action": "create", "by": author, "task": t})
-		return t, err
+	if c := forgeClient(cfg); c != nil {
+		owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
+		if err != nil {
+			return Task{}, err
+		}
+		body := ""
+		if author != "" {
+			body = "Reported by " + author
+		}
+		issue, err := c.CreateIssue(owner, repo, title, body)
+		if err != nil {
+			return Task{}, err
+		}
+		return Task{ID: strconv.Itoa(issue.Number), Title: issue.Title, Status: issue.State}, nil
 	}
+
+	t := Task{ID: newID(), Title: title, Status: "open"}
 	all, err := loadLocal()
 	if err != nil {
 		return t, err
@@ -67,9 +78,32 @@ func Create(cfg *config.Config, title, author string) (Task, error) {
 
 // Claim marks a task as taken by someone.
 func Claim(cfg *config.Config, id, by string) error {
-	if cfg.TasksAPI != "" {
-		return post(cfg.TasksAPI, map[string]any{"action": "claim", "id": id, "by": by})
+	if c := forgeClient(cfg); c != nil {
+		owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(id)
+		if err != nil {
+			return fmt.Errorf("bad task id %q", id)
+		}
+		login, err := forgeLogin(cfg, c)
+		if err != nil {
+			return err
+		}
+		issue, err := c.GetIssue(owner, repo, n)
+		if err != nil {
+			return err
+		}
+		for _, a := range issue.Assignees {
+			if a.Login != login {
+				return fmt.Errorf("already claimed by %s", a.Login)
+			}
+		}
+		_, err = c.EditIssue(owner, repo, n, map[string]any{"assignees": []string{login}})
+		return err
 	}
+
 	all, err := loadLocal()
 	if err != nil {
 		return err
@@ -96,9 +130,24 @@ func Claim(cfg *config.Config, id, by string) error {
 
 // Complete marks a task done and appends notes.
 func Complete(cfg *config.Config, id, notes string) error {
-	if cfg.TasksAPI != "" {
-		return post(cfg.TasksAPI, map[string]any{"action": "complete", "id": id, "by": cfg.Name, "notes": notes})
+	if c := forgeClient(cfg); c != nil {
+		owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(id)
+		if err != nil {
+			return fmt.Errorf("bad task id %q", id)
+		}
+		if notes != "" {
+			if err := c.CommentIssue(owner, repo, n, notes); err != nil {
+				return err
+			}
+		}
+		_, err = c.EditIssue(owner, repo, n, map[string]any{"state": "closed"})
+		return err
 	}
+
 	all, err := loadLocal()
 	if err != nil {
 		return err
@@ -129,9 +178,22 @@ func AddComment(cfg *config.Config, id, by, text string) error {
 	if text == "" {
 		return fmt.Errorf("write something first")
 	}
-	if cfg.TasksAPI != "" {
-		return post(cfg.TasksAPI, map[string]any{"action": "comment", "id": id, "by": by, "text": text})
+
+	if c := forgeClient(cfg); c != nil {
+		owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(id)
+		if err != nil {
+			return fmt.Errorf("bad task id %q", id)
+		}
+		if by != "" {
+			text = by + ": " + text
+		}
+		return c.CommentIssue(owner, repo, n, text)
 	}
+
 	all, err := loadLocal()
 	if err != nil {
 		return err
@@ -163,61 +225,55 @@ func parseComments(cell string) []Comment {
 	return out
 }
 
-func newID() string {
-	return fmt.Sprintf("t%d", time.Now().Unix())
+func forgeClient(cfg *config.Config) *forge.Client {
+	if cfg.ForgeURL == "" || cfg.RepoURL == "" || cfg.Token == "" {
+		return nil
+	}
+	return forge.New(cfg.ForgeURL, cfg.Token)
 }
 
-func loadCSV(url string) ([]Task, error) {
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Get(url)
+func forgeLogin(cfg *config.Config, c *forge.Client) (string, error) {
+	if cfg.ForgeUser != "" {
+		return cfg.ForgeUser, nil
+	}
+	u, err := c.CurrentUser()
+	if err != nil {
+		return "", err
+	}
+	return u.Login, nil
+}
+
+func loadIssues(cfg *config.Config, c *forge.Client) ([]Task, error) {
+	owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("tasks sheet returned %s", resp.Status)
-	}
-
-	records, err := csv.NewReader(resp.Body).ReadAll()
+	issues, err := c.ListIssues(owner, repo)
 	if err != nil {
 		return nil, err
 	}
-	if len(records) == 0 {
-		return nil, nil
-	}
 
-	col := map[string]int{}
-	for i, h := range records[0] {
-		col[strings.ToLower(strings.TrimSpace(h))] = i
-	}
-	cell := func(r []string, name string) string {
-		i, ok := col[name]
-		if !ok || i >= len(r) {
-			return ""
-		}
-		return strings.TrimSpace(r[i])
-	}
-
-	var out []Task
-	for n, r := range records[1:] {
-		title := cell(r, "title")
-		if title == "" {
+	out := make([]Task, 0, len(issues))
+	for _, i := range issues {
+		if len(i.PullRequest) > 0 {
 			continue
 		}
-		id := cell(r, "id")
-		if id == "" {
-			id = fmt.Sprintf("row%d", n+2)
+		t := Task{
+			ID:     strconv.Itoa(i.Number),
+			Title:  i.Title,
+			Status: i.State,
+			Notes:  i.Body,
 		}
-		out = append(out, Task{
-			ID:        id,
-			Title:     title,
-			Status:    cell(r, "status"),
-			ClaimedBy: cell(r, "claimed_by"),
-			Notes:     cell(r, "notes"),
-			Comments:  parseComments(cell(r, "comments")),
-		})
+		if len(i.Assignees) > 0 {
+			t.ClaimedBy = i.Assignees[0].Login
+		}
+		out = append(out, t)
 	}
 	return out, nil
+}
+
+func newID() string {
+	return fmt.Sprintf("t%d", time.Now().Unix())
 }
 
 func localPath() (string, error) {
@@ -260,21 +316,4 @@ func saveLocal(all []Task) error {
 		return err
 	}
 	return os.WriteFile(p, b, 0o644)
-}
-
-func post(url string, payload any) error {
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Post(url, "application/json", bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("tasks endpoint returned %s", resp.Status)
-	}
-	return nil
 }

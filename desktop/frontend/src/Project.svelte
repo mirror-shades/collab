@@ -19,15 +19,67 @@
   let newTitle = $state('')
   let comment = $state('')
 
-  const open = $derived(tasks.filter((t) => !/done|complete|✓/i.test(t.status || '')))
-  const selected = $derived(open.find((t) => t.id === selectedId))
+  // sidebar: tab, search and filters
+  let tab = $state('active') // active | completed
+  let query = $state('')
+  let kind = $state('') // '' = all kinds, else a lowercased title prefix such as "bug"
+  let who = $state('') // '' | mine | free
+  let searchBox = $state(null)
+
+  const isDone = (t) => /done|complete|✓/i.test(t.status || '')
+  // kindOf reads the "Bug:" / "Feature:" style prefix of a title.
+  const kindOf = (t) => {
+    const m = /^\s*([a-z][\w ]{0,15}?)\s*:/i.exec(t.title || '')
+    return m ? m[1].toLowerCase() : 'other'
+  }
+  const label = (k) => (k === 'other' ? 'Other' : k[0].toUpperCase() + k.slice(1))
+
+  const active = $derived(tasks.filter((t) => !isDone(t)))
+  const completed = $derived(tasks.filter(isDone))
+  const inTab = $derived(tab === 'active' ? active : completed)
+  // kinds present on the board, most common first, "other" last
+  const kinds = $derived.by(() => {
+    const n = {}
+    for (const t of tasks) n[kindOf(t)] = (n[kindOf(t)] || 0) + 1
+    return Object.keys(n).sort((a, b) => (a === 'other') - (b === 'other') || n[b] - n[a])
+  })
+  const shown = $derived.by(() => {
+    const q = query.trim().toLowerCase()
+    const me = (status?.me || '').toLowerCase()
+    return inTab.filter((t) => {
+      if (kind && kindOf(t) !== kind) return false
+      if (who === 'mine' && (t.claimed_by || '').toLowerCase() !== me) return false
+      if (who === 'free' && t.claimed_by) return false
+      if (!q) return true
+      const text = [t.title, t.notes, t.claimed_by, ...(t.comments ?? []).map((c) => `${c.by} ${c.text}`)]
+      return text.join('\n').toLowerCase().includes(q)
+    })
+  })
+  const filtering = $derived(!!(query.trim() || kind || who))
+  const clearFilters = () => ((query = ''), (kind = ''), (who = ''))
+
+  const selected = $derived(tasks.find((t) => t.id === selectedId))
+  // BUILD only works on tasks that are still open
+  const buildTask = $derived(selected && !isDone(selected) ? selected : null)
+
+  function startAdding() {
+    tab = 'active'
+    adding = true
+  }
 
   onMount(() => {
     load()
     check()
     const tick = setInterval(() => (now = Date.now()), 1000)
     const poll = setInterval(check, 60_000)
-    const onKey = (e) => e.key === 'Escape' && (selectedId = '')
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        searchBox?.focus()
+      } else if (e.key === 'Escape' && !/INPUT|TEXTAREA|SELECT/.test(e.target?.tagName)) {
+        selectedId = ''
+      }
+    }
     window.addEventListener('keydown', onKey)
     return () => {
       clearInterval(tick)
@@ -65,7 +117,7 @@
   }
 
   const play = () => act('play', () => api().Play())
-  const build = () => act('build', () => api().Build(selected?.id ?? ''))
+  const build = () => act('build', () => api().Build(buildTask?.id ?? ''))
   const update = () =>
     act('update', async () => {
       const m = await api().Update()
@@ -105,26 +157,57 @@
     <button class="big" onclick={build} disabled={busy === 'build'}>
       BUILD
       <small>
-        {#if selected}work on “{selected.title}”{:else}open {status?.assistant || 'your assistant'}{/if}
+        {#if buildTask}work on “{buildTask.title}”{:else}open {status?.assistant || 'your assistant'}{/if}
       </small>
     </button>
 
-    <div class="cards">
-      {#each open as t (t.id)}
-        <button class="card" class:picked={t.id === selectedId} onclick={() => pick(t)}>
-          <span class="title">{t.title}</span>
-          {#if t.notes}<span class="notes">{t.notes}</span>{/if}
-          {#if t.claimed_by}<span class="who">{t.claimed_by} is on it</span>{/if}
+    <div class="tools">
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'active'} class:on={tab === 'active'} onclick={() => (tab = 'active')}>
+          Active <span class="count">{active.length}</span>
         </button>
-      {/each}
+        <button
+          role="tab"
+          aria-selected={tab === 'completed'}
+          class:on={tab === 'completed'}
+          onclick={() => ((tab = 'completed'), (adding = false))}
+        >
+          Completed <span class="count">{completed.length}</span>
+        </button>
+        <button class="new-btn" onclick={startAdding} title="New task">+ New</button>
+      </div>
 
+      <input
+        class="search"
+        type="search"
+        bind:this={searchBox}
+        bind:value={query}
+        placeholder="Search tasks (Ctrl+F)"
+        onkeydown={(e) => e.key === 'Escape' && (query = '')}
+      />
+
+      <div class="filters">
+        <div class="chips">
+          <button class="chip" class:on={kind === ''} onclick={() => (kind = '')}>All</button>
+          {#each kinds as k (k)}
+            <button class="chip" class:on={kind === k} onclick={() => (kind = kind === k ? '' : k)}>{label(k)}</button>
+          {/each}
+        </div>
+        <select bind:value={who} aria-label="Who is working on it">
+          <option value="">Anyone</option>
+          <option value="mine">Mine</option>
+          <option value="free">Unclaimed</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="cards">
       {#if adding}
         <div class="card new">
-          <!-- svelte-ignore a11y_autofocus -->
           <input
             bind:value={newTitle}
             placeholder="Bug: … or Feature: …"
-            autofocus
+            {@attach (el) => el.focus()}
             onkeydown={(e) => (e.key === 'Enter' ? addTask() : e.key === 'Escape' && (adding = false))}
           />
           <div class="row">
@@ -132,9 +215,27 @@
             <button class="plain" onclick={() => (adding = false)}>Cancel</button>
           </div>
         </div>
-      {:else}
-        <button class="card add" onclick={() => (adding = true)}>+ New idea</button>
       {/if}
+
+      {#each shown as t (t.id)}
+        <button class="card" class:picked={t.id === selectedId} class:done={isDone(t)} onclick={() => pick(t)}>
+          <span class="title">{t.title}</span>
+          {#if t.notes}<span class="notes">{t.notes}</span>{/if}
+          {#if isDone(t)}
+            <span class="who">done{t.claimed_by ? ` by ${t.claimed_by}` : ''}</span>
+          {:else if t.claimed_by}
+            <span class="who">{t.claimed_by} is on it</span>
+          {/if}
+        </button>
+      {:else}
+        {#if filtering}
+          <p class="empty">No tasks match. <button class="inline-link" onclick={clearFilters}>Clear search</button></p>
+        {:else if tab === 'active'}
+          <p class="empty">Nothing to do yet. Press + New to add an idea.</p>
+        {:else}
+          <p class="empty">Nothing finished yet.</p>
+        {/if}
+      {/each}
     </div>
   </aside>
 
@@ -170,7 +271,11 @@
       <div class="body">
         {#if selected}
           <h2>{selected.title}</h2>
-          {#if selected.claimed_by}<p class="dim">{selected.claimed_by} is on it</p>{/if}
+          {#if isDone(selected)}
+            <p class="dim">Done{selected.claimed_by ? ` by ${selected.claimed_by}` : ''}</p>
+          {:else if selected.claimed_by}
+            <p class="dim">{selected.claimed_by} is on it</p>
+          {/if}
           {#each lines(selected.notes) as l}
             <p class="line">{l}</p>
           {:else}
@@ -226,11 +331,11 @@
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    padding: 22px 16px;
+    padding: 16px;
     background: none;
     border: none;
     border-bottom: 1px solid var(--line);
-    font-size: 30px;
+    font-size: 28px;
     letter-spacing: 2px;
   }
 
@@ -250,6 +355,112 @@
     color: var(--dim);
     font-size: 12px;
     letter-spacing: 0;
+  }
+
+  .tools {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px 4px;
+  }
+
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .tabs [role='tab'] {
+    padding: 8px 10px;
+    margin-bottom: -1px;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--dim);
+    font-size: 14px;
+  }
+
+  .tabs [role='tab'].on {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+  }
+
+  .count {
+    margin-left: 2px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: var(--card);
+    font-size: 12px;
+  }
+
+  .new-btn {
+    margin-left: auto;
+    margin-bottom: 4px;
+    padding: 5px 12px;
+    background: var(--accent);
+    border: none;
+    border-radius: 8px;
+    color: white;
+    font-size: 13px;
+  }
+
+  .search {
+    width: 100%;
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+
+  .filters {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .chips {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .chip {
+    padding: 3px 10px;
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+
+  .chip.on {
+    background: var(--card);
+    border-color: var(--line-hi);
+    color: var(--text);
+  }
+
+  .filters select {
+    padding: 3px 6px;
+    font-size: 12px;
+  }
+
+  .empty {
+    color: var(--dim);
+    font-size: 14px;
+    text-align: center;
+  }
+
+  .inline-link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--text);
+    text-decoration: underline;
+  }
+
+  .card.done .title {
+    color: var(--dim);
+    text-decoration: line-through;
   }
 
   .cards {
@@ -299,12 +510,6 @@
   .card .who {
     color: var(--dim);
     font-size: 12px;
-  }
-
-  .card.add {
-    align-items: center;
-    color: var(--dim);
-    border-style: dashed;
   }
 
   .card.new .row {

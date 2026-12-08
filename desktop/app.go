@@ -444,7 +444,6 @@ func (a *App) Build(taskID string) (string, error) {
 		"PATH="+game.PathWithExtras(),
 		"COLLAB_TASK="+taskID,
 		"COLLAB_USER="+a.name(),
-		"COLLAB_TASKS_API="+cfg.TasksAPI,
 	)
 	if err := openTerminal(cfg.GameDir, line, env); err != nil {
 		return "", err

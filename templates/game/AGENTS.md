@@ -7,22 +7,15 @@ for them. They should never need to open an editor, a terminal, or a file.
 
 ## The board is the source of truth
 
-Tasks live on the shared board (Google Sheet or the launcher's API). Columns:
+Tasks are the game repository's issues. Your task is already claimed for
+you (the issue is assigned to the user) before you start.
 
-```
-id | title | status | claimed_by | notes
-```
-
-- Your task id is in `COLLAB_TASK`; your user's name is in `COLLAB_USER`.
-- Before starting, read the task and check `claimed_by`. If someone else
-  has it, stop and tell the user.
-- Claim it (set `claimed_by` to the user's name, `status` to `in progress`)
-  if it is not already claimed by them.
-- When you finish, set `status` to `done` and write notes plus credits.
-- If you cannot finish, leave it claimed and add a note saying why.
-
-Writes go to `COLLAB_TASKS_API` when set; otherwise update the sheet the
-team uses. Never guess an endpoint.
+- Your task id is in `COLLAB_TASK`; the user's name is in `COLLAB_USER`.
+- The launcher owns the board. Do not edit or close issues yourself.
+- When the work is done, run `collab submit`. It pushes the branch, opens
+  the pull request, merges it, and closes the issue with your notes.
+- If you cannot finish, explain why in your final message; the issue stays
+  open for the next person.
 
 ## One task, one branch
 
@@ -81,13 +74,13 @@ Co-authored-by: Sam <sam@friends.local>
 
 ## Submitting
 
-1. Push the branch.
-2. Open a pull request titled after the task, with a short summary the
-   friend can read ("Jump feels snappier now").
-3. Merge only when the checks pass and there are no conflicts. One merge
-   at a time: if `main` moved, rebase, re-run the checks, then merge.
-4. Update the board: `status = done`, notes, credits. Tell the user in one
-   or two plain sentences what changed.
+1. Commit everything on the feature branch.
+2. Run `collab submit` with a short title and a plain-language summary.
+   It pushes the branch, opens the pull request, merges it, and closes the
+   issue with your notes.
+3. If it cannot merge (conflicts or failing checks), rebase onto `main`,
+   fix the problem, and run it again. Never force-push.
+4. Tell the user in one or two plain sentences what changed.
 
 ## Conflicts
 

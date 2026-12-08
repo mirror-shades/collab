@@ -39,6 +39,7 @@
     background: var(--bg);
     color: var(--text);
     font-family: 'Segoe UI', system-ui, sans-serif;
+    color-scheme: dark;
     --bg: #141418;
     --panel: #1b1b22;
     --card: #202029;

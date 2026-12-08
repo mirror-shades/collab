@@ -16,7 +16,7 @@ friend's PC                                 server
 │  - submit + merge       │
 └─────────────────────────┘                ┌────────────────────────────┐
                                            │ Forgejo (git + LFS + PRs)   │
-                                           │ Google Sheets (task board) │
+                                           │ Forgejo issues (task board) │
                                            └────────────────────────────┘
 ```
 
@@ -26,7 +26,7 @@ friend's PC                                 server
 main.go                     the launcher
 desktop/                    the desktop window (Wails + Svelte)
 internal/config             settings in %AppData%\collab
-internal/tasks              task board (Google Sheet CSV or local JSON)
+internal/tasks              task board (Forgejo issues or local JSON)
 internal/game               git, Godot install/run, assistant launch
 internal/join               the /api/join client
 internal/forge             minimal Forgejo API client (PR + merge)
@@ -113,14 +113,20 @@ After `join`, running `collab` with no arguments opens the menu.
 
 ## The task board
 
-A Google Sheet (published as CSV) or the local `tasks.json`. Columns:
+The game repository's issue tracker on Forgejo. Each issue is a task:
 
 ```
-id | title | status | claimed_by | notes
+number      id
+title       title
+state       open / closed (done)
+assignees   claimed_by
+body        notes
+comments    discussion
 ```
 
-Reads use the published CSV URL; writes use a small Apps Script endpoint
-when `tasks_api_url` is set. Without either, tasks stay local.
+The launcher reads and writes issues with the token from the join flow, so
+friends never open the forge. Without a forge configured (e.g. tests or an
+offline machine) tasks fall back to a local `tasks.json`.
 
 ## Version control
 
