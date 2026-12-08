@@ -87,3 +87,18 @@ func TestMergePRConflict(t *testing.T) {
 		t.Fatalf("err = %v, want merge conflicts", err)
 	}
 }
+
+func TestIssueCommentIssue(t *testing.T) {
+	cases := map[string]int{
+		"https://git.example.com/studio/game/issues/12":             12,
+		"https://git.example.com/api/v1/repos/studio/game/issues/3": 3,
+		"https://git.example.com/studio/game/pulls/5":               0,
+		"https://git.example.com/studio/game/issues/x":              0,
+		"": 0,
+	}
+	for url, want := range cases {
+		if got := (IssueComment{IssueURL: url}).Issue(); got != want {
+			t.Errorf("Issue(%q) = %d, want %d", url, got, want)
+		}
+	}
+}

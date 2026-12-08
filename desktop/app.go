@@ -246,6 +246,7 @@ func (a *App) JoinProject(invite, name string) (Project, error) {
 	cfg.ForgeURL = resp.ForgeURL
 	cfg.RepoURL = resp.RepoURL
 	cfg.Token = resp.Token
+	cfg.ForgeUser = resp.User
 	if err := game.ConfigureCredentials(resp.ForgeURL, resp.User, resp.Token); err != nil {
 		return Project{}, fmt.Errorf("could not store git credentials: %v", err)
 	}
@@ -272,7 +273,8 @@ type Status struct {
 	Branch        string `json:"branch"`
 	Head          string `json:"head"`
 	Assistant     string `json:"assistant"`
-	Me            string `json:"me"`
+	Me            string `json:"me"`      // the person's name
+	BoardMe       string `json:"boardMe"` // who tasks are claimed as (forge login when on the forge)
 	EngineMissing bool   `json:"engineMissing"`
 	TasksOpen     int    `json:"tasksOpen"`
 	CurrentTask   string `json:"currentTask"`
@@ -286,6 +288,9 @@ func (a *App) Status() Status {
 		Assistant:   game.ToolName(cfg),
 		Me:          a.name(),
 		CurrentTask: cfg.TaskID,
+	}
+	if st.BoardMe = tasks.Me(cfg); st.BoardMe == "" {
+		st.BoardMe = st.Me
 	}
 	if cfg.GameDir != "" {
 		st.Game = projectName(cfg.GameDir)

@@ -188,9 +188,8 @@ func AddComment(cfg *config.Config, id, by, text string) error {
 		if err != nil {
 			return fmt.Errorf("bad task id %q", id)
 		}
-		if by != "" {
-			text = by + ": " + text
-		}
+		// The comment is posted as the person's own forge account, which is
+		// what the board shows as its author, so the text needs no name.
 		return c.CommentIssue(owner, repo, n, text)
 	}
 
@@ -271,7 +270,41 @@ func loadIssues(cfg *config.Config, c *forge.Client) ([]Task, error) {
 		}
 		out = append(out, t)
 	}
+
+	// Comments come in one repo-wide listing rather than one call per issue.
+	// They are extra: if they cannot be read, the board still loads.
+	if comments, err := c.ListRepoComments(owner, repo, 10); err == nil {
+		byIssue := map[string][]Comment{}
+		for _, cm := range comments {
+			n := cm.Issue()
+			if n == 0 {
+				continue
+			}
+			by := ""
+			if cm.User != nil {
+				by = cm.User.Login
+			}
+			id := strconv.Itoa(n)
+			byIssue[id] = append(byIssue[id], Comment{By: by, Text: strings.TrimSpace(cm.Body)})
+		}
+		for k := range out {
+			out[k].Comments = byIssue[out[k].ID]
+		}
+	}
 	return out, nil
+}
+
+// Me is the name the board uses for this person: their forge login when the
+// board is the forge's issue tracker (that is what tasks are assigned to),
+// else the name from setup.
+func Me(cfg *config.Config) string {
+	if c := forgeClient(cfg); c != nil {
+		if login, err := forgeLogin(cfg, c); err == nil {
+			cfg.ForgeUser = login // remember it for this run
+			return login
+		}
+	}
+	return cfg.Name
 }
 
 func newID() string {

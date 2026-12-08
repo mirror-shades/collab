@@ -21,6 +21,16 @@ func TestIssueBoard(t *testing.T) {
 				{"number": 5, "title": "a pull request", "state": "open", "pull_request": map[string]any{}},
 				{"number": 6, "title": "old thing", "state": "closed"},
 			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/studio/game/issues/comments":
+			if r.URL.Query().Get("page") != "1" {
+				t.Errorf("comments page = %q, want only page 1", r.URL.Query().Get("page"))
+			}
+			// returned out of order on purpose; the board sorts by id
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 12, "body": "let's test the boss fight", "user": map[string]string{"login": "alex"}, "issue_url": "https://forge.example.com/studio/game/issues/3"},
+				{"id": 11, "body": " gate it behind a perk ", "user": map[string]string{"login": "sam"}, "issue_url": "https://forge.example.com/studio/game/issues/3"},
+				{"id": 13, "body": "on a pull request", "user": map[string]string{"login": "sam"}, "issue_url": "https://forge.example.com/studio/game/pulls/5"},
+			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/studio/game/issues":
 			var req map[string]any
 			json.NewDecoder(r.Body).Decode(&req)
@@ -64,6 +74,18 @@ func TestIssueBoard(t *testing.T) {
 	}
 	if list[0].ID != "3" || list[0].ClaimedBy != "sam" || !Done(list[1]) {
 		t.Fatalf("tasks = %+v", list)
+	}
+	if c := list[0].Comments; len(c) != 2 || c[0] != (Comment{By: "sam", Text: "gate it behind a perk"}) || c[1].By != "alex" {
+		t.Fatalf("comments on #3 = %+v", c)
+	}
+	if len(list[1].Comments) != 0 {
+		t.Fatalf("comments on #6 = %+v", list[1].Comments)
+	}
+	if me := Me(cfg); me != "sam" {
+		t.Fatalf("Me = %q, want the forge login", me)
+	}
+	if me := Me(&config.Config{Name: "Sam"}); me != "Sam" {
+		t.Fatalf("Me without a forge = %q", me)
 	}
 
 	if _, err := Create(cfg, "add dash", "Sam"); err != nil {

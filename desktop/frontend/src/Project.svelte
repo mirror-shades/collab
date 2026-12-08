@@ -45,7 +45,7 @@
   })
   const shown = $derived.by(() => {
     const q = query.trim().toLowerCase()
-    const me = (status?.me || '').toLowerCase()
+    const me = (status?.boardMe || status?.me || '').toLowerCase()
     return inTab.filter((t) => {
       if (kind && kindOf(t) !== kind) return false
       if (who === 'mine' && (t.claimed_by || '').toLowerCase() !== me) return false
