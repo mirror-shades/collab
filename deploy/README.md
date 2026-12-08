@@ -94,18 +94,31 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<host>/api/join \
 ## 6. Make an invite
 
 ```sh
-sudo -u collab bash -c 'set -a; . /etc/collab-server.env; set +a; \
-  /opt/collab-server/collab-server invite'
+collab-invite
 ```
 
-Send the printed link to a friend. They run:
+`update-server.sh` (below) installs that command. It runs as the service
+user with the service's settings, so the invite lands where the server
+looks for it. Run it once per person.
 
-```sh
-collab join https://<host>/join/<code>
-```
+Send the printed link to a friend along with `collab.exe`. They paste it
+into the invite field in Setup (or "Join your group's server" under
+Projects), and every game on the server shows up.
 
 ## Updating
 
 - Forgejo: replace `/opt/forgejo/forgejo`, then `sudo systemctl restart forgejo`.
-- Join server: reinstall the binary, then `sudo systemctl restart collab-server`.
+- Join server: on the VM, `cd ~/collab && bash deploy/update-server.sh`
+  (see below).
 - Invites live in `/var/lib/collab/invites.json`; back that file up.
+
+### The join server
+
+```sh
+cd ~/collab && bash deploy/update-server.sh
+```
+
+From a git checkout of this repo on the VM. It pulls, builds, installs to `/opt/collab-server/collab-server` (the only
+copy the service runs), removes stray builds, drops the old
+`COLLAB_REPO_URL` setting (keeping its owner as `COLLAB_ORG`), installs
+`collab-invite`, restarts the service and shows the log.

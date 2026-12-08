@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Update the join server on the VM in one go, from a git checkout of collab:
+#
+#   cd ~/collab && bash deploy/update-server.sh
+#
+# It pulls, builds, installs the binary where the service runs it, clears
+# out leftovers from older setups, restarts, and shows the log.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+BIN=/opt/collab-server/collab-server
+ENV_FILE=/etc/collab-server.env
+cd "$HERE"
+
+echo "==> pulling"
+git pull --ff-only
+
+echo "==> building"
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+go build -o "$tmp" ./cmd/collab-server
+
+echo "==> installing $BIN"
+sudo install -d /opt/collab-server
+sudo install -m 0755 "$tmp" "$BIN"
+
+echo "==> clearing leftovers"
+# stray builds next to the checkout or in home: the service never runs these
+for f in "$HERE/collab-server" "$HOME/collab-server"; do
+  if [ -f "$f" ]; then rm -f "$f" && echo "   removed $f"; fi
+done
+# the service unit from this checkout, in case it changed
+sudo install -m 0644 "$HERE/deploy/collab-server.service" /etc/systemd/system/collab-server.service
+# one-game setting from before games lived in an organization
+if sudo grep -q '^COLLAB_REPO_URL=' "$ENV_FILE"; then
+  org="$(sudo sed -n 's#^COLLAB_REPO_URL=.*/\([^/]*\)/[^/]*$#\1#p' "$ENV_FILE")"
+  sudo sed -i '/^COLLAB_REPO_URL=/d' "$ENV_FILE"
+  echo "   removed COLLAB_REPO_URL from $ENV_FILE"
+  if ! sudo grep -q '^COLLAB_ORG=' "$ENV_FILE" && [ -n "$org" ]; then
+    echo "COLLAB_ORG=$org" | sudo tee -a "$ENV_FILE" >/dev/null
+    echo "   set COLLAB_ORG=$org (the owner of the old game, so it stays listed)"
+  fi
+fi
+sudo grep -q '^COLLAB_ORG=' "$ENV_FILE" || echo "   note: COLLAB_ORG is not set; using the default organization \"games\""
+
+# `collab-invite` makes an invite as the service user with the service's
+# settings, so invites land in the data folder the server reads.
+sudo tee /usr/local/bin/collab-invite >/dev/null <<EOF
+#!/usr/bin/env bash
+exec sudo -u collab bash -c 'set -a; . $ENV_FILE; set +a; exec $BIN invite "\$@"' collab-invite "\$@"
+EOF
+sudo chmod 0755 /usr/local/bin/collab-invite
+
+echo "==> restarting"
+sudo systemctl daemon-reload
+sudo systemctl restart collab-server
+sleep 2
+sudo journalctl -u collab-server -n 5 --no-pager
+if systemctl is-active --quiet collab-server; then
+  echo "==> running. Make an invite with: collab-invite"
+else
+  echo "==> not running; the log above says why" >&2
+  exit 1
+fi
