@@ -1,0 +1,109 @@
+# Deploy
+
+For a Debian 13 VM (tested shape: 1 vCPU, ~1 GB RAM, 30 GB disk).
+
+## 0. A hostname
+
+Caddy needs a real name to get an HTTPS certificate.
+
+- **With a domain**: point `games.example.com` at the VM's IP.
+- **Without one**: use an `sslip.io` name, which resolves to the IP it
+  contains: `34-123-45-67.sslip.io` for `34.123.45.67`.
+
+Give the VM a **static external IP** first (GCP console: External IP
+addresses, or `gcloud compute addresses create collab-ip --region ...`) so
+the name keeps working after a stop/start.
+
+Allow inbound tcp 80 and 443 in GCP (VPC network > Firewall), or:
+
+```sh
+gcloud compute firewall-rules create allow-http-https --allow tcp:80,tcp:443
+```
+
+## 1. Copy the deploy folder to the VM
+
+From the repo root on your machine:
+
+```sh
+scp -r deploy you@<vm-ip>:~/
+```
+
+## 2. Install Forgejo + Caddy
+
+```sh
+cd ~/deploy
+sudo bash setup-forgejo.sh 34-123-45-67.sslip.io
+```
+
+It installs Forgejo and Caddy, writes `/etc/forgejo/app.ini`, starts both
+services, and prints the remaining steps. Re-running is safe: it keeps an
+existing `app.ini` and binary.
+
+## 3. Create your admin account
+
+```sh
+sudo -u forgejo /opt/forgejo/forgejo admin user create \
+  --admin --username you --email you@example.com \
+  --password '<strong password>' --must-change-password=false \
+  --config /etc/forgejo/app.ini
+```
+
+Open `https://<host>/`, log in, create the game repository (LFS is on by
+default), then **Settings > Applications > Generate token** (repository
+scopes). Keep that token for step 4.
+
+## 4. Deploy the join server
+
+Build a Linux binary from the repo root:
+
+```sh
+GOOS=linux GOARCH=amd64 go build -o collab-server ./cmd/collab-server
+scp collab-server you@<vm-ip>:~/
+```
+
+On the VM:
+
+```sh
+sudo useradd --system --home /var/lib/collab --shell /usr/sbin/nologin collab
+sudo install -d -o collab -g collab /var/lib/collab
+sudo install -d /opt/collab-server
+sudo install -m 0755 ~/collab-server /opt/collab-server/collab-server
+
+sudo cp ~/deploy/collab-server.service /etc/systemd/system/
+sudo cp ~/deploy/collab-server.env.example /etc/collab-server.env
+sudo nano /etc/collab-server.env      # public URL, repo URL, admin token
+sudo chmod 600 /etc/collab-server.env
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now collab-server
+```
+
+Caddy is already configured to send `/api/join` to it.
+
+## 5. Check it
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<host>/api/join \
+  -H 'Content-Type: application/json' -d '{"invite":"nope","name":"test"}'
+```
+
+`403` means the server is reachable and rejecting the bad invite.
+
+## 6. Make an invite
+
+```sh
+sudo -u collab bash -c 'set -a; . /etc/collab-server.env; set +a; \
+  /opt/collab-server/collab-server invite'
+```
+
+Send the printed link to a friend. They run:
+
+```sh
+collab join https://<host>/join/<code>
+```
+
+## Updating
+
+- Forgejo: replace `/opt/forgejo/forgejo`, then `sudo systemctl restart forgejo`.
+- Join server: reinstall the binary, then `sudo systemctl restart collab-server`.
+- Invites live in `/var/lib/collab/invites.json`; back that file up.

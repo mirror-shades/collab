@@ -1,0 +1,195 @@
+// Package server implements the join endpoint: invite in, forge account
+// and token out.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ErrInvalidInvite means the code is unknown, used, or expired.
+var ErrInvalidInvite = errors.New("invalid invite")
+
+// ErrNameTaken means the forge already has a user with that name.
+var ErrNameTaken = errors.New("name already taken")
+
+// Forge is the part of the forge the join endpoint needs.
+type Forge interface {
+	CreateUser(ctx context.Context, username, displayName string) error
+	CreateToken(ctx context.Context, username string) (string, error)
+}
+
+// Config holds the URLs handed back to the launcher.
+type Config struct {
+	PublicURL string
+	ForgeURL  string
+	RepoURL   string
+}
+
+// Server handles join requests.
+type Server struct {
+	Invites *InviteStore
+	Forge   Forge
+	Config  Config
+	Limiter *Limiter
+}
+
+// New builds a join server.
+func New(invites *InviteStore, forge Forge, cfg Config, limiter *Limiter) *Server {
+	if cfg.ForgeURL == "" {
+		cfg.ForgeURL = cfg.PublicURL
+	}
+	return &Server{Invites: invites, Forge: forge, Config: cfg, Limiter: limiter}
+}
+
+// Handler returns the HTTP routes.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/join", s.handleJoin)
+	return mux
+}
+
+func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
+	if s.Limiter != nil && !s.Limiter.Allow(clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "too many attempts")
+		return
+	}
+
+	var req struct {
+		Invite string `json:"invite"`
+		Name   string `json:"name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	req.Invite = strings.TrimSpace(req.Invite)
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Invite == "" || req.Name == "" {
+		writeError(w, http.StatusBadRequest, "invite and name are required")
+		return
+	}
+	if len([]rune(req.Name)) > 40 {
+		writeError(w, http.StatusBadRequest, "name is too long")
+		return
+	}
+
+	if _, err := s.Invites.Take(req.Invite); err != nil {
+		writeError(w, http.StatusForbidden, "invalid invite")
+		return
+	}
+
+	username := slug(req.Name)
+	ctx := r.Context()
+
+	if err := s.Forge.CreateUser(ctx, username, req.Name); err != nil {
+		s.Invites.Release(req.Invite)
+		if errors.Is(err, ErrNameTaken) {
+			writeError(w, http.StatusConflict, "name already taken")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not create the account")
+		return
+	}
+
+	token, err := s.Forge.CreateToken(ctx, username)
+	if err != nil {
+		s.Invites.Release(req.Invite)
+		writeError(w, http.StatusInternalServerError, "could not create a token")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"user":      username,
+		"token":     token,
+		"forge_url": s.Config.ForgeURL,
+		"repo_url":  s.Config.RepoURL,
+	})
+}
+
+// slug turns a display name into a forge-safe username.
+func slug(name string) string {
+	var b strings.Builder
+	lastDash := false
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			lastDash = false
+		default:
+			if !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if s == "" {
+		s = "friend"
+	}
+	if len(s) > 30 {
+		s = strings.Trim(s[:30], "-")
+	}
+	return s
+}
+
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		return strings.TrimSpace(strings.Split(xff, ",")[0])
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// Limiter is a small sliding-window rate limiter.
+type Limiter struct {
+	mu     sync.Mutex
+	hits   map[string][]time.Time
+	Max    int
+	Window time.Duration
+}
+
+// NewLimiter allows max attempts per window per key.
+func NewLimiter(max int, window time.Duration) *Limiter {
+	return &Limiter{hits: map[string][]time.Time{}, Max: max, Window: window}
+}
+
+// Allow records one attempt and reports whether it is within the limit.
+func (l *Limiter) Allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	now := time.Now()
+	cutoff := now.Add(-l.Window)
+	kept := l.hits[key][:0]
+	for _, h := range l.hits[key] {
+		if h.After(cutoff) {
+			kept = append(kept, h)
+		}
+	}
+	if len(kept) >= l.Max {
+		l.hits[key] = kept
+		return false
+	}
+	l.hits[key] = append(kept, now)
+	return true
+}

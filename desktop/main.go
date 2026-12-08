@@ -1,0 +1,26 @@
+// Command collab-ui is the desktop window around the launcher.
+package main
+
+import (
+	"log"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+)
+
+func main() {
+	app := &App{}
+	err := wails.Run(&options.App{
+		Title:            "collab",
+		Width:            640,
+		Height:           560,
+		AssetServer:      &assetserver.Options{Assets: assets},
+		BackgroundColour: &options.RGBA{R: 20, G: 20, B: 24, A: 1},
+		OnStartup:        app.startup,
+		Bind:             []any{app},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+}

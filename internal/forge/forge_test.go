@@ -1,0 +1,89 @@
+package forge
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestSplitRepoURL(t *testing.T) {
+	cases := []struct {
+		in          string
+		owner, repo string
+		wantErr     bool
+	}{
+		{"https://git.example.com/studio/mygame.git", "studio", "mygame", false},
+		{"https://git.example.com/studio/mygame", "studio", "mygame", false},
+		{"https://git.example.com/studio/mygame/", "studio", "mygame", false},
+		{"https://git.example.com/mygame.git", "", "", true},
+	}
+	for _, c := range cases {
+		owner, repo, err := SplitRepoURL(c.in)
+		if (err != nil) != c.wantErr {
+			t.Fatalf("%s: err = %v, wantErr %v", c.in, err, c.wantErr)
+		}
+		if owner != c.owner || repo != c.repo {
+			t.Fatalf("%s: got (%q, %q), want (%q, %q)", c.in, owner, repo, c.owner, c.repo)
+		}
+	}
+}
+
+func TestCreatePR(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/repos/studio/mygame/pulls" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "token secret" {
+			t.Errorf("auth = %q", r.Header.Get("Authorization"))
+		}
+		var req map[string]any
+		json.NewDecoder(r.Body).Decode(&req)
+		if req["title"] != "Better jump" || req["head"] != "feat/t1-jump" || req["base"] != "main" {
+			t.Errorf("request = %v", req)
+		}
+		json.NewEncoder(w).Encode(PullRequest{Index: 7, Title: "Better jump", URL: "https://forge/studio/mygame/pulls/7"})
+	}))
+	defer srv.Close()
+
+	pr, err := New(srv.URL, "secret").CreatePR("studio", "mygame", "Better jump", "feat/t1-jump", "main", "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Index != 7 || !strings.Contains(pr.URL, "/pulls/7") {
+		t.Fatalf("unexpected PR: %+v", pr)
+	}
+}
+
+func TestMergePR(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/repos/studio/mygame/pulls/7/merge" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		var req map[string]any
+		json.NewDecoder(r.Body).Decode(&req)
+		if req["Do"] != "merge" {
+			t.Errorf("request = %v", req)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"merged": true})
+	}))
+	defer srv.Close()
+
+	if err := New(srv.URL, "secret").MergePR("studio", "mygame", 7); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMergePRConflict(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		json.NewEncoder(w).Encode(map[string]string{"message": "merge conflicts"})
+	}))
+	defer srv.Close()
+
+	err := New(srv.URL, "secret").MergePR("studio", "mygame", 7)
+	if err == nil || !strings.Contains(err.Error(), "merge conflicts") {
+		t.Fatalf("err = %v, want merge conflicts", err)
+	}
+}

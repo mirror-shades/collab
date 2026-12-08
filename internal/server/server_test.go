@@ -1,0 +1,190 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeForge struct {
+	created   []string
+	failName  bool
+	failToken bool
+}
+
+func (f *fakeForge) CreateUser(ctx context.Context, username, displayName string) error {
+	if f.failName {
+		return ErrNameTaken
+	}
+	f.created = append(f.created, username)
+	return nil
+}
+
+func (f *fakeForge) CreateToken(ctx context.Context, username string) (string, error) {
+	if f.failToken {
+		return "", errors.New("boom")
+	}
+	return "tok-" + username, nil
+}
+
+func newTestServer(t *testing.T, limiter *Limiter) (*Server, *InviteStore, *fakeForge) {
+	t.Helper()
+	invites, err := OpenInvites(filepath.Join(t.TempDir(), "invites.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ff := &fakeForge{}
+	s := New(invites, ff, Config{
+		PublicURL: "http://join.test",
+		ForgeURL:  "http://forge.test",
+		RepoURL:   "http://forge.test/studio/game.git",
+	}, limiter)
+	return s, invites, ff
+}
+
+func postJoin(t *testing.T, h http.Handler, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/join", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestJoinCreatesUser(t *testing.T) {
+	s, invites, _ := newTestServer(t, nil)
+	inv, err := invites.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Sam!"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+
+	var resp map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["user"] != "sam" || resp["token"] != "tok-sam" {
+		t.Fatalf("response = %v", resp)
+	}
+	if resp["repo_url"] != "http://forge.test/studio/game.git" || resp["forge_url"] != "http://forge.test" {
+		t.Fatalf("response = %v", resp)
+	}
+
+	// Invites are single use.
+	if rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Sam!"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("second use status = %d", rec.Code)
+	}
+}
+
+func TestJoinBadInvite(t *testing.T) {
+	s, _, _ := newTestServer(t, nil)
+	if rec := postJoin(t, s.Handler(), `{"invite":"nope","name":"Sam"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestJoinMissingFields(t *testing.T) {
+	s, _, _ := newTestServer(t, nil)
+	if rec := postJoin(t, s.Handler(), `{"invite":"x"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestJoinNameTakenKeepsInvite(t *testing.T) {
+	s, invites, ff := newTestServer(t, nil)
+	inv, err := invites.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ff.failName = true
+	if rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Sam"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d", rec.Code)
+	}
+
+	ff.failName = false
+	if rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Sam"}`); rec.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestJoinTokenFailureKeepsInvite(t *testing.T) {
+	s, invites, ff := newTestServer(t, nil)
+	inv, err := invites.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ff.failToken = true
+	if rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Sam"}`); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", rec.Code)
+	}
+
+	ff.failToken = false
+	if rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Sam"}`); rec.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestJoinRateLimited(t *testing.T) {
+	s, _, _ := newTestServer(t, NewLimiter(1, time.Minute))
+	if rec := postJoin(t, s.Handler(), `{"invite":"x","name":"Sam"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("first status = %d", rec.Code)
+	}
+	if rec := postJoin(t, s.Handler(), `{"invite":"x","name":"Sam"}`); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second status = %d", rec.Code)
+	}
+}
+
+func TestInvitePersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invites.json")
+
+	first, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := first.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Take(inv.Code); err != nil {
+		t.Fatalf("take after reopen: %v", err)
+	}
+
+	third, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := third.Take(inv.Code); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("reuse after reopen = %v, want ErrInvalidInvite", err)
+	}
+}
+
+func TestInviteExpiry(t *testing.T) {
+	invites, err := OpenInvites(filepath.Join(t.TempDir(), "invites.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := invites.Create(-time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invites.Take(inv.Code); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("expired invite = %v, want ErrInvalidInvite", err)
+	}
+}

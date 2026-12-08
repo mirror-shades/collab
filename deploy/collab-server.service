@@ -1,0 +1,16 @@
+[Unit]
+Description=collab join server
+After=network.target forgejo.service
+Wants=forgejo.service
+
+[Service]
+Type=simple
+User=collab
+Group=collab
+EnvironmentFile=/etc/collab-server.env
+ExecStart=/opt/collab-server/collab-server serve
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

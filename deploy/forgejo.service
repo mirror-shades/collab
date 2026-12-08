@@ -1,0 +1,17 @@
+[Unit]
+Description=Forgejo
+After=network.target
+
+[Service]
+Type=simple
+User=forgejo
+Group=forgejo
+WorkingDirectory=/var/lib/forgejo
+ExecStart=/opt/forgejo/forgejo web --config /etc/forgejo/app.ini
+Restart=always
+RestartSec=2
+Environment=USER=forgejo HOME=/var/lib/forgejo
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+# Godot 4
+.godot/
+/android/
+
+# exported builds
+/build/
+/export/
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
