@@ -47,7 +47,8 @@ sudo grep -q '^COLLAB_ORG=' "$ENV_FILE" || echo "   note: COLLAB_ORG is not set;
 # settings, so invites land in the data folder the server reads.
 sudo tee /usr/local/bin/collab-invite >/dev/null <<EOF
 #!/usr/bin/env bash
-exec sudo -u collab bash -c 'set -a; . $ENV_FILE; set +a; exec $BIN invite "\$@"' collab-invite "\$@"
+# the settings file is root-only: read it as root, then run as the service user
+exec sudo bash -c 'set -a; . $ENV_FILE; set +a; cd /; exec runuser -u collab -- $BIN invite "\$@"' collab-invite "\$@"
 EOF
 sudo chmod 0755 /usr/local/bin/collab-invite
 
