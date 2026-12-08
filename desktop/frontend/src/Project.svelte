@@ -26,7 +26,7 @@
   let who = $state('') // '' | mine | free
   let searchBox = $state(null)
 
-  const isDone = (t) => /done|complete|✓/i.test(t.status || '')
+  const isDone = (t) => /done|complete|closed|✓/i.test(t.status || '') // keep in step with tasks.Done
   // kindOf reads the "Bug:" / "Feature:" style prefix of a title.
   const kindOf = (t) => {
     const m = /^\s*([a-z][\w ]{0,15}?)\s*:/i.exec(t.title || '')
