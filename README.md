@@ -1,9 +1,9 @@
 # collab
 
-A tiny launcher (and one small server) that lets people with no programming
+A desktop app (and one small server) that lets people with no programming
 experience work on a game together. The friends never touch git, a game
-engine, or code: they talk to an AI coding assistant, and the launcher
-handles everything around it.
+engine, or code: they talk to an AI coding assistant, and the app handles
+everything around it.
 
 ```
 friend's PC                                 server
@@ -23,15 +23,15 @@ friend's PC                                 server
 ## What's in the box
 
 ```
-main.go                     the launcher
-desktop/                    the desktop window (Wails + Svelte)
+main.go, app.go, actions.go the app (Wails): its Go side
+frontend/                   the app's window (Svelte); dist/ is embedded
+build/                      icon, manifest and version info for the exe
 internal/config             settings in %AppData%\collab
 internal/tasks              task board (Forgejo issues or local JSON)
 internal/game               git, Godot install/run, assistant launch
 internal/join               the /api/join client
 internal/forge             minimal Forgejo API client (PR + merge)
 internal/server             the join endpoint, invite store, forge client
-internal/ui                 prompts and terminal output
 cmd/collab-server           the server binary
 templates/game              AGENTS.md (+ CLAUDE.md), GAME.md, .gitignore, .gitattributes
 docs/join-api.md            the join contract
@@ -39,15 +39,8 @@ docs/join-api.md            the join contract
 
 ## Build
 
-Needs Go 1.26+ (the toolchain downloads automatically) and git. Godot is
-downloaded automatically when missing.
-
-```sh
-go build -o collab.exe .
-go build -o collab-server.exe ./cmd/collab-server
-```
-
-Desktop app (Wails + Svelte), one double-clickable `dist\collab.exe`:
+Needs Go 1.26+ (the toolchain downloads automatically) and Node.js. The
+app is one double-clickable `dist\collab.exe`:
 
 ```powershell
 .\build.ps1             # build it
@@ -55,10 +48,15 @@ Desktop app (Wails + Svelte), one double-clickable `dist\collab.exe`:
 ```
 
 The exe has no console window and carries its own icon
-(`desktop/build/app.rc`, compiled into `desktop/rsrc_windows_amd64.syso`).
+(`build/app.rc`, compiled into `rsrc_windows_amd64.syso`). Plain
+`go build` does not work for the app: Wails needs its build tags, which
+`build.ps1` passes.
 Send that one file to friends: on first run, Setup asks their name, checks
 for Git (and installs it with winget if missing), and offers a desktop
 shortcut.
+
+The server, on the Linux VM: `bash deploy/update-server.sh` (see
+`deploy/README.md`).
 
 Tests:
 
@@ -78,42 +76,24 @@ collab-server serve \
   --admin-token <forge-admin-token>
 ```
 
-**On a friend's machine**, send them the invite link:
+**On a friend's machine**: send them `dist\collab.exe` and the invite
+link. They double-click it, and Setup asks for their name, assistant, dev
+folder and the invite link (Git is installed for them if missing). Then
+Projects shows every game on the server; everything else happens in the
+window:
 
-```sh
-collab join https://git.example.com/join/abc123
-```
-
-That asks for a name, makes an account on the server, stores git
-credentials, and lets you pick a game to download. Every game in the
-server's organization is open to everyone who joined. Then:
-
-```sh
-collab init        # AGENTS.md + .gitignore + git repo
-collab tasks --new "the jump feels floaty"
-collab dev         # claim a task, open the assistant
-collab play        # run the game
-collab submit      # push the branch, open a PR, merge it
-```
-
-After `join`, running `collab` with no arguments opens the menu.
-
-## Commands
-
-| Command | What it does |
+| In the app | What it does |
 |---|---|
-| `collab` | menu (setup on first run) |
-| `collab join <code\|link>` | create the account, clone the game |
-| `collab init` | copy templates, start version control |
-| `collab setup` | name, folder, assistant, engine, task source |
-| `collab update` | fetch, stash if needed, fast-forward |
-| `collab play` | run the game (installs Godot if needed) |
-| `collab tasks [--new "idea"]` | list or add tasks |
-| `collab dev` | claim a task and open the assistant |
-| `collab submit` | push, open PR, merge, mark the task done |
-| `collab status` | current setup |
+| Projects: a game on the server | download it and open it |
+| Projects: + Start a new game | create it on the server with the templates |
+| PLAY | run the game (downloads Godot the first time) |
+| + New (task list) | add an idea to the board |
+| BUILD | claim the selected task, open the assistant in the game folder |
+| SUBMIT | push, open a pull request, merge it, mark the task done |
+| "get them" (updates) | pull the team's latest changes |
 
-`collab-server invite` and `collab-server serve` are the server side.
+`collab-server invite` (or `collab-invite` on the VM) and
+`collab-server serve` are the server side.
 
 ## The task board
 
@@ -157,15 +137,15 @@ offline machine) tasks fall back to a local `tasks.json`.
     BUILD opens the assistant in the game folder, claiming the selected task
     first, and installs the assistant the first time if it is missing.
     SUBMIT uploads the branch, opens and merges the pull request, and marks
-    the task done (like `collab submit`). Task
+    the task done. Task
     cards with their notes and comments sit on the left. The right side
     shows sync status, checked every minute, and either the selected task or
     the recent commit history.
-- `desktop/app_test.go` covers the backend without a GUI. The UI was clicked
+- The `*_test.go` files at the root cover the backend without a GUI. The UI was clicked
   through against a mocked backend; BUILD/PLAY have not been run in the real
   window yet.
-- Everything the CLI does is in the window; the CLI is still there for
-  scripting. Joining, listing, downloading, creating games and SUBMIT are
-  tested against fake servers only, not yet against a real Forgejo.
+- There is one app, the window; there is no command-line version.
+  Joining, listing, downloading, creating games and SUBMIT are tested
+  against fake servers only, not yet against a real Forgejo.
 - The task board, SUBMIT and update checks follow the open game: its repo
   is read from the folder's `origin` remote.

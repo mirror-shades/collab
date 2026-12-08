@@ -5,8 +5,7 @@ node_modules/
 *.exe
 /collab
 /collab-server
-/collab-ui
-desktop/build/bin/
+build/bin/
 
 # Go test / coverage output
 *.test
@@ -28,11 +27,11 @@ deploy/collab-server.env
 Thumbs.db
 desktop.ini
 
-# note: desktop/frontend/dist/ is committed on purpose: desktop/assets.go embeds it
+# note: frontend/dist/ is committed on purpose: assets.go embeds it
 
 # local data
 /data/
 *.log
 
-# desktop app build output (build.ps1)
+# app build output (build.ps1)
 /dist/

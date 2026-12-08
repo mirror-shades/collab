@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"net/url"
-	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -12,14 +11,6 @@ import (
 
 	"collab/internal/config"
 )
-
-// Git runs a git command with the terminal attached.
-func Git(dir string, args ...string) error {
-	cmd := Quiet(exec.Command("git", args...))
-	cmd.Dir = dir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
-}
 
 // GitOut runs a git command and returns its trimmed output.
 func GitOut(dir string, args ...string) (string, error) {
@@ -81,11 +72,6 @@ func Upstream(dir string) string {
 	return ""
 }
 
-// Fetch downloads new commits without touching the working tree.
-func Fetch(dir string) error {
-	return Git(dir, "fetch", "--prune", "--quiet")
-}
-
 // Behind counts commits the local branch is missing.
 func Behind(dir, upstream string) (int, error) {
 	out, err := GitOut(dir, "rev-list", "--count", "HEAD.."+upstream)
@@ -93,21 +79,6 @@ func Behind(dir, upstream string) (int, error) {
 		return 0, err
 	}
 	return strconv.Atoi(out)
-}
-
-// Pull fast-forwards the current branch.
-func Pull(dir string) error {
-	return Git(dir, "pull", "--ff-only")
-}
-
-// Stash saves uncommitted changes, including untracked files.
-func Stash(dir string) error {
-	return Git(dir, "stash", "push", "-u", "-m", "collab auto-stash")
-}
-
-// StashPop restores stashed changes.
-func StashPop(dir string) error {
-	return Git(dir, "stash", "pop")
 }
 
 // Branch is the current branch name.
@@ -120,13 +91,6 @@ func Branch(dir string) string {
 func Head(dir string) string {
 	out, _ := GitOut(dir, "rev-parse", "--short", "HEAD")
 	return out
-}
-
-// Clone downloads the game into dir.
-func Clone(repoURL, dir string) error {
-	cmd := Quiet(exec.Command("git", "clone", repoURL, dir))
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
 }
 
 // ConfigureCredentials stores the forge token with git's credential helper
@@ -151,7 +115,7 @@ func ConfigureCredentials(forgeURL, username, token string) error {
 		case "darwin":
 			helper = "osxkeychain"
 		}
-		if err := Git("", "config", "--global", "credential.helper", helper); err != nil {
+		if err := GitRun("", "config", "--global", "credential.helper", helper); err != nil {
 			return err
 		}
 	}

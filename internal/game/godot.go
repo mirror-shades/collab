@@ -31,15 +31,7 @@ func FindGodot(cfg *config.Config) (string, error) {
 	return "", fmt.Errorf("godot not found")
 }
 
-// Play runs the game.
-func Play(godot, dir string) error {
-	cmd := exec.Command(godot, "--path", dir)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
-}
-
-// PlayDetached starts the game without attaching the terminal (for the
-// desktop window, which has no console).
+// PlayDetached starts the game in its own window.
 func PlayDetached(godot, dir string) error {
 	return Quiet(exec.Command(godot, "--path", dir)).Start()
 }

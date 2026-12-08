@@ -11,7 +11,6 @@ import (
 // Config is everything the app remembers between runs.
 type Config struct {
 	Name       string `json:"name"`
-	Invite     string `json:"invite"`
 	DevDir     string `json:"dev_dir,omitempty"`
 	GameDir    string `json:"game_dir"`
 	GodotPath  string `json:"godot_path"`

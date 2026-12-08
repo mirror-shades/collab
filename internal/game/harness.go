@@ -2,11 +2,6 @@ package game
 
 import (
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strings"
 
 	"collab/internal/config"
 )
@@ -35,20 +30,6 @@ func HarnessCommand(cfg *config.Config) (string, error) {
 	return DefaultHarnessCmd(cfg.Harness), nil
 }
 
-// RunHarness starts the assistant inside the game folder.
-func RunHarness(cfg *config.Config, taskID string) error {
-	name, err := HarnessCommand(cfg)
-	if err != nil {
-		return err
-	}
-
-	cmd := commandFor(name)
-	cmd.Dir = cfg.GameDir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Env = append(os.Environ(), HarnessEnv(cfg, cfg.Name, taskID)...)
-	return cmd.Run()
-}
-
 // HarnessEnv is what AGENTS.md promises the assistant: the person's name,
 // the task id, and where Godot is (it is usually not on PATH).
 func HarnessEnv(cfg *config.Config, user, taskID string) []string {
@@ -58,18 +39,4 @@ func HarnessEnv(cfg *config.Config, user, taskID string) []string {
 		"COLLAB_USER=" + user,
 		"COLLAB_GODOT=" + godot,
 	}
-}
-
-// commandFor handles Windows shims such as opencode.cmd.
-func commandFor(name string) *exec.Cmd {
-	if runtime.GOOS == "windows" {
-		if p, err := exec.LookPath(name); err == nil {
-			switch strings.ToLower(filepath.Ext(p)) {
-			case ".cmd", ".bat":
-				return exec.Command("cmd.exe", "/c", p)
-			}
-			return exec.Command(p)
-		}
-	}
-	return exec.Command(name)
 }
