@@ -1,13 +1,22 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
-	"os/exec"
-	"runtime"
+	"os"
+	"os/user"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"collab/internal/config"
 	"collab/internal/game"
+	"collab/internal/join"
 	"collab/internal/tasks"
 )
 
@@ -17,16 +26,6 @@ type App struct {
 	cfg *config.Config
 }
 
-// Status is the home screen snapshot.
-type Status struct {
-	Game          string `json:"game"`
-	Branch        string `json:"branch"`
-	Head          string `json:"head"`
-	Assistant     string `json:"assistant"`
-	EngineMissing bool   `json:"engineMissing"`
-	TasksOpen     int    `json:"tasksOpen"`
-}
-
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	if cfg, err := config.Load(); err == nil {
@@ -34,10 +33,263 @@ func (a *App) startup(ctx context.Context) {
 	}
 }
 
-// Status returns the current setup.
+func (a *App) config() *config.Config {
+	if a.cfg == nil {
+		if cfg, err := config.Load(); err == nil {
+			a.cfg = cfg
+		}
+	}
+	if a.cfg == nil {
+		a.cfg = &config.Config{}
+	}
+	return a.cfg
+}
+
+// name is who the person is on the task board.
+func (a *App) name() string {
+	if n := a.config().Name; n != "" {
+		return n
+	}
+	if u, err := user.Current(); err == nil {
+		n := u.Username
+		if i := strings.LastIndexAny(n, `\/`); i >= 0 {
+			n = n[i+1:]
+		}
+		return n
+	}
+	return "someone"
+}
+
+// ---- setup ----
+
+// Setup is what the setup screen shows.
+type Setup struct {
+	Tools      []game.Tool `json:"tools"`
+	Harness    string      `json:"harness"`
+	HarnessCmd string      `json:"harnessCmd"`
+	DevDir     string      `json:"devDir"`
+	Configured bool        `json:"configured"`
+}
+
+// GetSetup returns the current choices, with defaults filled in.
+func (a *App) GetSetup() Setup {
+	cfg := a.config()
+	s := Setup{
+		Tools:      game.Tools(),
+		Harness:    cfg.Harness,
+		HarnessCmd: cfg.HarnessCmd,
+		DevDir:     cfg.DevDir,
+		Configured: cfg.Harness != "" && cfg.DevDir != "",
+	}
+	if s.Harness == "" {
+		s.Harness = "claude"
+	}
+	if s.DevDir == "" {
+		if cfg.GameDir != "" {
+			s.DevDir = filepath.Dir(cfg.GameDir)
+		} else if home, err := os.UserHomeDir(); err == nil {
+			s.DevDir = filepath.Join(home, "game_dev")
+		}
+	}
+	return s
+}
+
+// ChooseFolder opens the system folder picker.
+func (a *App) ChooseFolder(start string) (string, error) {
+	if a.ctx == nil {
+		return "", fmt.Errorf("no window")
+	}
+	return wruntime.OpenDirectoryDialog(a.ctx, wruntime.OpenDialogOptions{
+		Title:            "Choose your dev folder",
+		DefaultDirectory: start,
+	})
+}
+
+// SaveSetup stores the assistant and dev folder.
+func (a *App) SaveSetup(harness, customCmd, devDir string) error {
+	devDir = strings.TrimSpace(devDir)
+	if devDir == "" {
+		return fmt.Errorf("choose a dev folder")
+	}
+	if err := os.MkdirAll(devDir, 0o755); err != nil {
+		return fmt.Errorf("could not create %s: %v", devDir, err)
+	}
+	t, ok := game.ToolByID(harness)
+	if !ok {
+		return fmt.Errorf("unknown assistant %q", harness)
+	}
+	command := t.Command
+	if t.ID == "custom" {
+		command = strings.TrimSpace(customCmd)
+		if command == "" {
+			return fmt.Errorf("type the command that starts your assistant")
+		}
+	}
+	cfg := a.config()
+	cfg.Harness = t.ID
+	cfg.HarnessCmd = command
+	cfg.DevDir = devDir
+	return cfg.Save()
+}
+
+// ---- projects ----
+
+// Project is one game folder inside the dev folder.
+type Project struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+}
+
+// Projects lists the games in the dev folder (git repos or Godot projects),
+// plus the last opened game if it lives elsewhere.
+func (a *App) Projects() ([]Project, error) {
+	cfg := a.config()
+	seen := map[string]bool{}
+	var list []Project
+	add := func(dir string) {
+		key := strings.ToLower(filepath.Clean(dir))
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		list = append(list, Project{Name: projectName(dir), Dir: dir})
+	}
+
+	if cfg.DevDir != "" {
+		entries, err := os.ReadDir(cfg.DevDir)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		for _, e := range entries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			dir := filepath.Join(cfg.DevDir, e.Name())
+			if isProject(dir) {
+				add(dir)
+			}
+		}
+	}
+	if cfg.GameDir != "" && isProject(cfg.GameDir) {
+		add(cfg.GameDir)
+	}
+	sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
+	if list == nil {
+		list = []Project{}
+	}
+	return list, nil
+}
+
+func isProject(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(dir, "project.godot"))
+	return err == nil
+}
+
+// projectName reads config/name from project.godot, else tidies the folder name.
+func projectName(dir string) string {
+	if f, err := os.Open(filepath.Join(dir, "project.godot")); err == nil {
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if v, ok := strings.CutPrefix(line, "config/name="); ok {
+				if v = strings.Trim(v, `"`); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	base := filepath.Base(dir)
+	words := strings.FieldsFunc(base, func(r rune) bool { return r == '_' || r == '-' || r == ' ' })
+	for i, w := range words {
+		words[i] = strings.ToUpper(w[:1]) + w[1:]
+	}
+	if len(words) == 0 {
+		return base
+	}
+	return strings.Join(words, " ")
+}
+
+// OpenProject makes dir the current game.
+func (a *App) OpenProject(dir string) error {
+	if !isProject(dir) {
+		return fmt.Errorf("%s is not a game folder", dir)
+	}
+	cfg := a.config()
+	cfg.GameDir = dir
+	return cfg.Save()
+}
+
+// JoinProject redeems an invite and downloads the game into the dev folder.
+func (a *App) JoinProject(invite, name string) (Project, error) {
+	cfg := a.config()
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Project{}, fmt.Errorf("type your name")
+	}
+	if cfg.DevDir == "" {
+		return Project{}, fmt.Errorf("finish setup first")
+	}
+	server, code, err := join.ParseInvite(strings.TrimSpace(invite), cfg.ServerURL)
+	if err != nil {
+		return Project{}, err
+	}
+	resp, err := join.Join(server, code, name)
+	if err != nil {
+		return Project{}, fmt.Errorf("could not join: %v", err)
+	}
+	cfg.Name = name
+	cfg.ServerURL = server
+	cfg.ForgeURL = resp.ForgeURL
+	cfg.RepoURL = resp.RepoURL
+	cfg.Token = resp.Token
+	if err := game.ConfigureCredentials(resp.ForgeURL, resp.User, resp.Token); err != nil {
+		return Project{}, fmt.Errorf("could not store git credentials: %v", err)
+	}
+
+	dir := filepath.Join(cfg.DevDir, strings.TrimSuffix(path.Base(resp.RepoURL), ".git"))
+	if !game.IsRepo(dir) {
+		if _, err := game.GitOut(cfg.DevDir, "clone", resp.RepoURL, dir); err != nil {
+			return Project{}, fmt.Errorf("could not download the game: %v", err)
+		}
+	}
+	cfg.GameDir = dir
+	if err := cfg.Save(); err != nil {
+		return Project{}, err
+	}
+	return Project{Name: projectName(dir), Dir: dir}, nil
+}
+
+// ---- the open project ----
+
+// Status is the header of the project screen.
+type Status struct {
+	Game          string `json:"game"`
+	Dir           string `json:"dir"`
+	Branch        string `json:"branch"`
+	Head          string `json:"head"`
+	Assistant     string `json:"assistant"`
+	Me            string `json:"me"`
+	EngineMissing bool   `json:"engineMissing"`
+	TasksOpen     int    `json:"tasksOpen"`
+	CurrentTask   string `json:"currentTask"`
+}
+
+// Status returns the open project's snapshot.
 func (a *App) Status() Status {
 	cfg := a.config()
-	st := Status{Game: cfg.GameDir, Assistant: cfg.Harness}
+	st := Status{
+		Dir:         cfg.GameDir,
+		Assistant:   game.ToolName(cfg),
+		Me:          a.name(),
+		CurrentTask: cfg.TaskID,
+	}
+	if cfg.GameDir != "" {
+		st.Game = projectName(cfg.GameDir)
+	}
 	if game.IsRepo(cfg.GameDir) {
 		st.Branch = game.Branch(cfg.GameDir)
 		st.Head = game.Head(cfg.GameDir)
@@ -55,32 +307,54 @@ func (a *App) Status() Status {
 	return st
 }
 
-// Play starts the game.
-func (a *App) Play() (string, error) {
-	cfg := a.config()
-	if cfg.GameDir == "" {
-		return "", fmt.Errorf("set up the game first")
+// Sync is how the local copy compares with the server.
+type Sync struct {
+	State   string `json:"state"` // current, behind, offline, local, dirty
+	Behind  int    `json:"behind"`
+	Dirty   bool   `json:"dirty"`
+	Checked int64  `json:"checked"` // unix ms
+}
+
+// CheckSync fetches quietly and reports whether updates are waiting.
+func (a *App) CheckSync() Sync {
+	dir := a.config().GameDir
+	s := Sync{Checked: time.Now().UnixMilli()}
+	if !game.IsRepo(dir) {
+		s.State = "local"
+		return s
 	}
-	godot, err := game.FindGodot(cfg)
-	if err != nil {
-		return "", fmt.Errorf("game engine not found; run the CLI setup once")
+	s.Dirty, _ = game.IsDirty(dir)
+	up := game.Upstream(dir)
+	if up == "" {
+		s.State = "local"
+		return s
 	}
-	if err := game.PlayDetached(godot, cfg.GameDir); err != nil {
-		return "", err
+	if err := game.FetchQuiet(dir); err != nil {
+		s.State = "offline"
 	}
-	return "Game started.", nil
+	n, err := game.Behind(dir, up)
+	if err == nil {
+		s.Behind = n
+	}
+	if s.State == "" {
+		s.State = "current"
+		if n > 0 {
+			s.State = "behind"
+		}
+	}
+	return s
 }
 
 // Update pulls the latest version.
 func (a *App) Update() (string, error) {
 	cfg := a.config()
 	if !game.IsRepo(cfg.GameDir) {
-		return "", fmt.Errorf("this is not a game folder yet")
+		return "", fmt.Errorf("this is not a shared game folder")
 	}
 	if dirty, _ := game.IsDirty(cfg.GameDir); dirty {
 		return "", fmt.Errorf("you have unsaved changes; ask your assistant to commit first")
 	}
-	if err := game.Fetch(cfg.GameDir); err != nil {
+	if err := game.FetchQuiet(cfg.GameDir); err != nil {
 		return "", fmt.Errorf("could not reach the server")
 	}
 	up := game.Upstream(cfg.GameDir)
@@ -94,16 +368,94 @@ func (a *App) Update() (string, error) {
 	if n == 0 {
 		return "Already up to date.", nil
 	}
-	if err := game.Pull(cfg.GameDir); err != nil {
+	if _, err := game.GitOut(cfg.GameDir, "pull", "--ff-only", "--quiet"); err != nil {
 		return "", fmt.Errorf("update failed: %v", err)
 	}
-	return fmt.Sprintf("Updated (%d change(s)).", n), nil
+	return fmt.Sprintf("Got %d update(s).", n), nil
+}
+
+// History is the "previous updates" list.
+func (a *App) History() []game.Change {
+	list, err := game.History(a.config().GameDir, 30)
+	if err != nil || list == nil {
+		return []game.Change{}
+	}
+	return list
+}
+
+// Play runs the game in Godot, downloading Godot first if needed.
+func (a *App) Play() (string, error) {
+	cfg := a.config()
+	if cfg.GameDir == "" {
+		return "", fmt.Errorf("open a project first")
+	}
+	godot, err := game.FindGodot(cfg)
+	if err != nil {
+		if godot, err = game.InstallGodot(cfg); err != nil {
+			return "", fmt.Errorf("could not get the game engine: %v", err)
+		}
+		cfg.GodotPath = godot
+		_ = cfg.Save()
+	}
+	if err := game.PlayDetached(godot, cfg.GameDir); err != nil {
+		return "", err
+	}
+	return "Game started.", nil
+}
+
+// Build opens the assistant in the game folder, installing it first when it
+// is missing. With a task id it claims that task first.
+func (a *App) Build(taskID string) (string, error) {
+	cfg := a.config()
+	if cfg.GameDir == "" {
+		return "", fmt.Errorf("open a project first")
+	}
+	command, err := game.HarnessCommand(cfg)
+	if err != nil {
+		return "", fmt.Errorf("choose your assistant in setup first")
+	}
+
+	if taskID != "" {
+		if err := tasks.Claim(cfg, taskID, a.name()); err != nil {
+			return "", err
+		}
+	}
+	cfg.TaskID = taskID
+	if err := cfg.Save(); err != nil {
+		return "", err
+	}
+
+	line := command
+	msg := "Opening " + game.ToolName(cfg) + "..."
+	program := strings.Fields(command)[0]
+	if !game.Installed(program) {
+		t, ok := game.ToolByID(cfg.Harness)
+		if !ok || t.Install == "" {
+			return "", fmt.Errorf("%q is not installed", program)
+		}
+		if t.Needs != "" && !game.Installed(t.Needs) {
+			return "", fmt.Errorf("%s needs Node.js to install; get it from nodejs.org, then press Build again", t.Name)
+		}
+		line = t.Install + " && " + command
+		msg = "Installing " + t.Name + ", then opening it..."
+	}
+
+	env := append(os.Environ(),
+		"PATH="+game.PathWithExtras(),
+		"COLLAB_TASK="+taskID,
+		"COLLAB_USER="+a.name(),
+		"COLLAB_TASKS_API="+cfg.TasksAPI,
+	)
+	if err := openTerminal(cfg.GameDir, line, env); err != nil {
+		return "", err
+	}
+	return msg, nil
 }
 
 // Tasks lists everything on the board.
 func (a *App) Tasks() []tasks.Task {
 	list, err := tasks.Load(a.config())
-	if err != nil {
+	if err != nil || list == nil {
 		return []tasks.Task{}
 	}
 	return list
@@ -111,51 +463,15 @@ func (a *App) Tasks() []tasks.Task {
 
 // AddTask puts a new idea on the board.
 func (a *App) AddTask(title string) error {
+	title = strings.TrimSpace(title)
 	if title == "" {
 		return fmt.Errorf("describe the idea first")
 	}
-	_, err := tasks.Create(a.config(), title, a.config().Name)
+	_, err := tasks.Create(a.config(), title, a.name())
 	return err
 }
 
-// StartTask claims a task and opens the assistant in a terminal.
-func (a *App) StartTask(id string) (string, error) {
-	cfg := a.config()
-	if err := tasks.Claim(cfg, id, cfg.Name); err != nil {
-		return "", err
-	}
-	harness, err := game.HarnessCommand(cfg)
-	if err != nil {
-		return "", err
-	}
-	if err := openTerminal(cfg.GameDir, harness); err != nil {
-		return "", err
-	}
-	cfg.TaskID = id
-	if err := cfg.Save(); err != nil {
-		return "", err
-	}
-	return "Opening your assistant...", nil
-}
-
-func (a *App) config() *config.Config {
-	if a.cfg == nil {
-		if cfg, err := config.Load(); err == nil {
-			a.cfg = cfg
-		}
-	}
-	if a.cfg == nil {
-		a.cfg = &config.Config{}
-	}
-	return a.cfg
-}
-
-// openTerminal starts an interactive terminal in dir running command.
-func openTerminal(dir, command string) error {
-	if runtime.GOOS != "windows" {
-		return fmt.Errorf("opening a terminal is only supported on Windows for now")
-	}
-	cmd := exec.Command("cmd", "/c", "start", "", "cmd", "/k", command)
-	cmd.Dir = dir
-	return cmd.Run()
+// Comment adds a message to a task's discussion.
+func (a *App) Comment(taskID, text string) error {
+	return tasks.AddComment(a.config(), taskID, a.name(), text)
 }

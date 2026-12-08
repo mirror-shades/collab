@@ -146,6 +146,30 @@ func TestJoinRateLimited(t *testing.T) {
 	}
 }
 
+func TestInviteCreatedByAnotherProcess(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invites.json")
+
+	// The running server opened the file first...
+	running, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// ...then the CLI process created an invite.
+	cli, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := cli.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := running.Take(inv.Code); err != nil {
+		t.Fatalf("running server did not see the new invite: %v", err)
+	}
+}
+
 func TestInvitePersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "invites.json")
 

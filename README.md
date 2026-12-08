@@ -134,7 +134,18 @@ when `tasks_api_url` is set. Without either, tasks stay local.
 
 - Launcher, join server, forge client, templates, docs and the Wails
   window: done.
-- The window builds, launches and binds to the backend (`desktop/app_test.go`
-  covers Status/Tasks/AddTask/Update without a GUI). Its buttons were not
-  clicked through by hand.
+- The window has three screens:
+  - **Setup**: pick the assistant (Claude Code, Codex, OpenCode or your own
+    command) and a dev folder.
+  - **Projects**: every game in the dev folder, plus joining with an invite.
+  - **Project**: PLAY runs the game in Godot (downloading it if needed).
+    BUILD opens the assistant in the game folder, claiming the selected task
+    first, and installs the assistant the first time if it is missing. Task
+    cards with their notes and comments sit on the left. The right side
+    shows sync status, checked every minute, and either the selected task or
+    the recent commit history.
+- `desktop/app_test.go` covers the backend without a GUI. The UI was clicked
+  through against a mocked backend; BUILD/PLAY have not been run in the real
+  window yet.
 - The CLI remains the fully tested path; the window is a convenience on top.
+  The window has no Submit yet (`collab submit`).

@@ -22,11 +22,18 @@ import (
 
 // Task is one item on the board.
 type Task struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Status    string `json:"status"`
-	ClaimedBy string `json:"claimed_by"`
-	Notes     string `json:"notes"`
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Status    string    `json:"status"`
+	ClaimedBy string    `json:"claimed_by"`
+	Notes     string    `json:"notes"`
+	Comments  []Comment `json:"comments"`
+}
+
+// Comment is one message in a task's discussion.
+type Comment struct {
+	By   string `json:"by"`
+	Text string `json:"text"`
 }
 
 // Done reports whether a task is finished.
@@ -116,6 +123,46 @@ func Complete(cfg *config.Config, id, notes string) error {
 	return saveLocal(all)
 }
 
+// AddComment appends a message to a task's discussion.
+func AddComment(cfg *config.Config, id, by, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return fmt.Errorf("write something first")
+	}
+	if cfg.TasksAPI != "" {
+		return post(cfg.TasksAPI, map[string]any{"action": "comment", "id": id, "by": by, "text": text})
+	}
+	all, err := loadLocal()
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		if all[i].ID == id {
+			all[i].Comments = append(all[i].Comments, Comment{By: by, Text: text})
+			return saveLocal(all)
+		}
+	}
+	return fmt.Errorf("task %s not found", id)
+}
+
+// parseComments reads a sheet cell with one "Name: message" per line.
+func parseComments(cell string) []Comment {
+	var out []Comment
+	for _, line := range strings.Split(cell, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		by, text, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(by) == "" || len(by) > 30 {
+			out = append(out, Comment{Text: line})
+			continue
+		}
+		out = append(out, Comment{By: strings.TrimSpace(by), Text: strings.TrimSpace(text)})
+	}
+	return out
+}
+
 func newID() string {
 	return fmt.Sprintf("t%d", time.Now().Unix())
 }
@@ -167,6 +214,7 @@ func loadCSV(url string) ([]Task, error) {
 			Status:    cell(r, "status"),
 			ClaimedBy: cell(r, "claimed_by"),
 			Notes:     cell(r, "notes"),
+			Comments:  parseComments(cell(r, "comments")),
 		})
 	}
 	return out, nil

@@ -141,3 +141,53 @@ func ConfigureCredentials(forgeURL, username, token string) error {
 	}
 	return nil
 }
+
+// Change is one entry in the project history.
+type Change struct {
+	Hash    string `json:"hash"`
+	Author  string `json:"author"`
+	When    string `json:"when"`
+	Subject string `json:"subject"`
+	Body    string `json:"body"`
+}
+
+// History returns the latest commits on the current branch, newest first.
+func History(dir string, n int) ([]Change, error) {
+	const sep, end = "\x1f", "\x1e"
+	out, err := GitOut(dir, "log", "-n", strconv.Itoa(n), "--no-merges",
+		"--format=%h"+sep+"%an"+sep+"%cr"+sep+"%s"+sep+"%b"+end)
+	if err != nil {
+		return nil, err
+	}
+	var list []Change
+	for _, rec := range strings.Split(out, end) {
+		f := strings.Split(strings.TrimSpace(rec), sep)
+		if len(f) < 5 {
+			continue
+		}
+		list = append(list, Change{Hash: f[0], Author: f[1], When: f[2], Subject: f[3], Body: stripTrailers(f[4])})
+	}
+	return list, nil
+}
+
+// stripTrailers drops "Key: value" trailer lines (Co-Authored-By and
+// friends) from the end of a commit body.
+func stripTrailers(body string) string {
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	for len(lines) > 0 {
+		l := strings.TrimSpace(lines[len(lines)-1])
+		k, _, ok := strings.Cut(l, ": ")
+		if l == "" || (ok && !strings.Contains(k, " ") && strings.Contains(k, "-")) {
+			lines = lines[:len(lines)-1]
+			continue
+		}
+		break
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+// FetchQuiet is Fetch without a terminal attached, for the window.
+func FetchQuiet(dir string) error {
+	_, err := GitOut(dir, "fetch", "--prune", "--quiet")
+	return err
+}

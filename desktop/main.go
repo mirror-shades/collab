@@ -13,8 +13,10 @@ func main() {
 	app := &App{}
 	err := wails.Run(&options.App{
 		Title:            "collab",
-		Width:            640,
-		Height:           560,
+		Width:            1180,
+		Height:           760,
+		MinWidth:         860,
+		MinHeight:        560,
 		AssetServer:      &assetserver.Options{Assets: assets},
 		BackgroundColour: &options.RGBA{R: 20, G: 20, B: 24, A: 1},
 		OnStartup:        app.startup,

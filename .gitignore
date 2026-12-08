@@ -29,3 +29,7 @@ Thumbs.db
 desktop.ini
 
 # note: desktop/frontend/dist/ is committed on purpose: desktop/assets.go embeds it
+
+# local data
+/data/
+*.log

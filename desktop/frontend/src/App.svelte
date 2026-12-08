@@ -1,205 +1,83 @@
 <script>
   import { onMount } from 'svelte'
+  import { api } from './api.js'
+  import Setup from './Setup.svelte'
+  import Projects from './Projects.svelte'
+  import Project from './Project.svelte'
 
-  let status = $state(null)
-  let tasks = $state([])
-  let message = $state('')
-  let showTasks = $state(false)
-  let newTitle = $state('')
-
-  const api = () => (typeof window !== 'undefined' ? window.go?.main?.App : undefined)
+  // screens: loading, setup, projects, project
+  let screen = $state('loading')
+  let error = $state('')
 
   onMount(async () => {
     if (!api()) {
-      message = 'Open this window through the collab app.'
+      error = 'Open this window through the collab app.'
       return
     }
-    await refresh()
+    const s = await api().GetSetup()
+    screen = s.configured ? 'projects' : 'setup'
   })
-
-  async function refresh() {
-    const a = api()
-    if (!a) return
-    status = await a.Status()
-    tasks = await a.Tasks()
-  }
-
-  async function run(fn) {
-    try {
-      message = await fn()
-      await refresh()
-    } catch (e) {
-      message = String(e?.message ?? e)
-    }
-  }
-
-  const play = () => run(() => api().Play())
-  const update = () => run(() => api().Update())
-
-  async function addTask() {
-    const title = newTitle.trim()
-    if (!title) return
-    await run(() => api().AddTask(title))
-    newTitle = ''
-  }
-
-  async function startTask(id) {
-    await run(() => api().StartTask(id))
-    showTasks = false
-  }
-
-  const open = $derived(tasks.filter((t) => !/done|complete/i.test(t.status || '')))
 </script>
 
-<main>
-  <header>
-    <h1>{status?.game || 'collab'}</h1>
-    <p class="meta">
-      {#if status?.branch}on {status.branch}{/if}
-      {#if status?.assistant} · {status.assistant}{/if}
-      {#if status?.engineMissing} · game engine missing{/if}
-    </p>
-  </header>
-
-  <section class="actions">
-    <button class="primary" onclick={play}>Play</button>
-    <button onclick={update}>Update</button>
-    <button onclick={() => (showTasks = !showTasks)}>Work on something</button>
-  </section>
-
-  {#if message}<p class="message">{message}</p>{/if}
-
-  {#if showTasks}
-    <section class="tasks">
-      {#each open as t (t.id)}
-        <div class="task">
-          <span class="title">{t.title}</span>
-          {#if t.claimed_by}
-            <small>{t.claimed_by}</small>
-          {:else}
-            <button onclick={() => startTask(t.id)}>Start</button>
-          {/if}
-        </div>
-      {:else}
-        <p class="empty">Nothing to do yet.</p>
-      {/each}
-
-      <div class="new">
-        <input
-          bind:value={newTitle}
-          placeholder="Describe an idea..."
-          onkeydown={(e) => e.key === 'Enter' && addTask()}
-        />
-        <button onclick={addTask}>Add</button>
-      </div>
-    </section>
-  {/if}
-</main>
+{#if error}
+  <p class="center">{error}</p>
+{:else if screen === 'setup'}
+  <Setup onDone={() => (screen = 'projects')} />
+{:else if screen === 'projects'}
+  <Projects onOpen={() => (screen = 'project')} onSetup={() => (screen = 'setup')} />
+{:else if screen === 'project'}
+  <Project onBack={() => (screen = 'projects')} onSetup={() => (screen = 'setup')} />
+{/if}
 
 <style>
+  :global(*) {
+    box-sizing: border-box;
+  }
+
   :global(body) {
     margin: 0;
-    background: #141418;
-    color: #e8e8ee;
+    background: var(--bg);
+    color: var(--text);
     font-family: 'Segoe UI', system-ui, sans-serif;
+    --bg: #141418;
+    --panel: #1b1b22;
+    --card: #202029;
+    --line: #30303c;
+    --line-hi: #4a4a5a;
+    --text: #e8e8ee;
+    --dim: #8b8b98;
+    --accent: #2b5cff;
+    --pick: #3a3424;
+    --pick-line: #d9b95c;
   }
 
-  main {
-    max-width: 640px;
-    margin: 0 auto;
-    padding: 48px 24px;
-  }
-
-  header h1 {
-    margin: 0;
-    font-size: 28px;
-    font-weight: 600;
-  }
-
-  .meta {
-    margin: 6px 0 0;
-    color: #8b8b98;
-    font-size: 14px;
-  }
-
-  .actions {
-    display: grid;
-    gap: 12px;
-    margin: 36px 0 20px;
-  }
-
-  button {
-    padding: 14px 18px;
-    border: 1px solid #2e2e38;
-    border-radius: 10px;
-    background: #1e1e26;
-    color: #e8e8ee;
-    font-size: 16px;
+  :global(button) {
+    font: inherit;
+    color: inherit;
     cursor: pointer;
-    text-align: left;
   }
 
-  button:hover {
-    border-color: #4a4a5a;
-  }
-
-  button.primary {
-    background: #2b5cff;
-    border-color: #2b5cff;
-    color: white;
-  }
-
-  .message {
-    padding: 12px 14px;
+  :global(input),
+  :global(select),
+  :global(textarea) {
+    font: inherit;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--line);
     border-radius: 8px;
-    background: #1e1e26;
-    color: #b9b9c8;
-    font-size: 14px;
-  }
-
-  .tasks {
-    margin-top: 16px;
-    display: grid;
-    gap: 8px;
-  }
-
-  .task {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
     padding: 10px 12px;
-    background: #1a1a22;
-    border-radius: 8px;
   }
 
-  .task button {
-    padding: 6px 12px;
-    font-size: 13px;
+  :global(input:focus),
+  :global(select:focus),
+  :global(textarea:focus) {
+    outline: none;
+    border-color: var(--line-hi);
   }
 
-  .task small {
-    color: #8b8b98;
-  }
-
-  .empty {
-    color: #8b8b98;
-    font-size: 14px;
-  }
-
-  .new {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-  }
-
-  .new input {
-    flex: 1;
-    padding: 12px;
-    border-radius: 8px;
-    border: 1px solid #2e2e38;
-    background: #1a1a22;
-    color: #e8e8ee;
-    font-size: 14px;
+  .center {
+    margin-top: 40vh;
+    text-align: center;
+    color: var(--dim);
   }
 </style>

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -90,6 +91,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.Forge.CreateUser(ctx, username, req.Name); err != nil {
 		s.Invites.Release(req.Invite)
+		log.Printf("join: create user %q: %v", username, err)
 		if errors.Is(err, ErrNameTaken) {
 			writeError(w, http.StatusConflict, "name already taken")
 			return
@@ -101,6 +103,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	token, err := s.Forge.CreateToken(ctx, username)
 	if err != nil {
 		s.Invites.Release(req.Invite)
+		log.Printf("join: create token for %q: %v", username, err)
 		writeError(w, http.StatusInternalServerError, "could not create a token")
 		return
 	}

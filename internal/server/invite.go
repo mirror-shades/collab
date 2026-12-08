@@ -28,22 +28,9 @@ type InviteStore struct {
 
 // OpenInvites loads (or starts) the invite file.
 func OpenInvites(path string) (*InviteStore, error) {
-	s := &InviteStore{path: path, invites: map[string]*Invite{}}
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	s := &InviteStore{path: path}
+	if err := s.reloadLocked(); err != nil {
 		return nil, err
-	}
-	var data struct {
-		Invites map[string]*Invite `json:"invites"`
-	}
-	if err := json.Unmarshal(b, &data); err != nil {
-		return nil, err
-	}
-	if data.Invites != nil {
-		s.invites = data.Invites
 	}
 	return s, nil
 }
@@ -65,10 +52,16 @@ func (s *InviteStore) Create(ttl time.Duration) (*Invite, error) {
 
 // Take redeems an invite exactly once. It returns ErrInvalidInvite when the
 // code is unknown, already used, or expired.
+//
+// It re-reads the file first: invites are created by a separate CLI process,
+// so the running server cannot trust its in-memory copy.
 func (s *InviteStore) Take(code string) (*Invite, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.reloadLocked(); err != nil {
+		return nil, err
+	}
 	inv, ok := s.invites[code]
 	if !ok || inv.Used || (!inv.ExpiresAt.IsZero() && time.Now().After(inv.ExpiresAt)) {
 		return nil, ErrInvalidInvite
@@ -85,6 +78,28 @@ func (s *InviteStore) Release(code string) {
 		inv.Used = false
 		_ = s.saveLocked()
 	}
+}
+
+func (s *InviteStore) reloadLocked() error {
+	b, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		s.invites = map[string]*Invite{}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var data struct {
+		Invites map[string]*Invite `json:"invites"`
+	}
+	if err := json.Unmarshal(b, &data); err != nil {
+		return err
+	}
+	if data.Invites == nil {
+		data.Invites = map[string]*Invite{}
+	}
+	s.invites = data.Invites
+	return nil
 }
 
 func (s *InviteStore) saveLocked() error {
