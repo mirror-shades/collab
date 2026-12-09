@@ -68,9 +68,38 @@ func New(invites *InviteStore, forge Forge, cfg Config, limiter *Limiter) *Serve
 // Handler returns the HTTP routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/check", s.handleCheck)
 	mux.HandleFunc("POST /api/join", s.handleJoin)
 	mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	return mux
+}
+
+// handleCheck says whether an invite would be accepted, without using it:
+// the app checks the code on its first screen and only redeems it, with
+// the person's name, a screen later. Rate limited like joining, so it is
+// no faster a way to guess codes.
+func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
+	if s.Limiter != nil && !s.Limiter.Allow(clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "too many attempts")
+		return
+	}
+	var req struct {
+		Invite string `json:"invite"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	req.Invite = strings.TrimSpace(req.Invite)
+	if req.Invite == "" {
+		writeError(w, http.StatusBadRequest, "invite is required")
+		return
+	}
+	if !s.Invites.Valid(req.Invite) {
+		writeError(w, http.StatusForbidden, "invalid invite")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
@@ -241,6 +270,12 @@ func slug(name string) string {
 	return s
 }
 
+// clientIP is the key the rate limiter counts by.
+//
+// X-Forwarded-For is trusted only because collab-server listens on
+// 127.0.0.1 behind Caddy, whose reverse_proxy overwrites that header with
+// the real client address. Exposed directly, any client could set it and
+// dodge the limiter.
 func clientIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		return strings.TrimSpace(strings.Split(xff, ",")[0])
@@ -268,6 +303,8 @@ type Limiter struct {
 	hits   map[string][]time.Time
 	Max    int
 	Window time.Duration
+
+	lastSweep time.Time
 }
 
 // NewLimiter allows max attempts per window per key.
@@ -282,6 +319,7 @@ func (l *Limiter) Allow(key string) bool {
 
 	now := time.Now()
 	cutoff := now.Add(-l.Window)
+	l.sweepLocked(now, cutoff)
 	kept := l.hits[key][:0]
 	for _, h := range l.hits[key] {
 		if h.After(cutoff) {
@@ -294,4 +332,18 @@ func (l *Limiter) Allow(key string) bool {
 	}
 	l.hits[key] = append(kept, now)
 	return true
+}
+
+// sweepLocked drops keys whose attempts have all left the window, at most
+// once per window, so the map does not grow with every address ever seen.
+func (l *Limiter) sweepLocked(now, cutoff time.Time) {
+	if now.Sub(l.lastSweep) < l.Window {
+		return
+	}
+	l.lastSweep = now
+	for k, hs := range l.hits {
+		if len(hs) == 0 || !hs[len(hs)-1].After(cutoff) {
+			delete(l.hits, k)
+		}
+	}
 }

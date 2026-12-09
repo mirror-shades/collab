@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { api, errText } from './api.js'
 
-  let { onOpen, onSetup, onNew } = $props()
+  let { onOpen, onNew } = $props()
 
   let lib = $state({ games: [], joined: false, server: '', problem: '' })
   let devDir = $state('')
@@ -44,143 +44,129 @@
 
 </script>
 
-<div class="page">
-  <section class="box">
-    <h1>Projects</h1>
+<div class="screen">
+  <header>
+    <button class="btn primary" onclick={onNew}>
+      <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="2" /></svg>
+      New game
+    </button>
+  </header>
 
-    <div class="list">
-      {#each lib.games as p (p.dir || p.cloneUrl)}
-        <button
-          class="project"
-          class:remote={!p.dir}
-          onclick={() => open(p)}
-          disabled={!!busy}
-          title={p.dir || 'Download into ' + devDir}
-        >
+  <section class="list">
+    {#each lib.games as p (p.dir || p.cloneUrl)}
+      <button
+        class="game"
+        onclick={() => open(p)}
+        disabled={!!busy}
+        title={p.dir || 'Download into ' + devDir}
+      >
+        <span class="text">
           <span class="name">{p.name}</span>
           {#if p.description && p.description !== p.name}<span class="desc">{p.description}</span>{/if}
-          <span class="where">
-            {#if busy && busy === p.cloneUrl && !p.dir}
-              Downloading...
-            {:else if !p.dir}
-              Not downloaded yet · click to download
-            {/if}
-          </span>
-        </button>
-      {/each}
-      <button class="project add" onclick={onNew}>+ Start a new game</button>
-    </div>
+        </span>
+        {#if !p.dir}<span class="where">Not on this PC</span>{/if}
+        <span class="action">{busy && busy === p.cloneUrl && !p.dir ? 'Downloading...' : p.dir ? 'Open' : 'Download'}</span>
+      </button>
+    {:else}
+      {#if loaded && !lib.problem}<p class="empty">No games yet</p>{/if}
+    {/each}
 
     {#if lib.problem}<p class="hint">{lib.problem}</p>{/if}
-
     {#if error}<p class="error">{error}</p>{/if}
-
-    <button class="link" onclick={onSetup}>Setup</button>
   </section>
 </div>
 
 <style>
-  .page {
+  .screen {
     min-height: 100vh;
-    display: grid;
-    place-items: center;
-    padding: 24px;
+    display: flex;
+    flex-direction: column;
   }
 
-  .box {
-    position: relative;
-    width: min(960px, 100%);
-    padding: 40px 64px 48px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 48px;
-  }
-
-  h1 {
-    margin: 0 0 28px;
-    text-align: center;
-    font-size: 24px;
-    font-weight: 500;
+  header {
+    height: 64px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    /* the menu button from App sits in the last 72px */
+    padding: 0 72px 0 24px;
+    border-bottom: 1px solid var(--line);
   }
 
   .list {
+    width: min(880px, 100% - 48px);
+    margin: 0 auto;
+    padding: 48px 0;
     display: flex;
-    flex-wrap: wrap;
-    gap: 20px;
+    flex-direction: column;
+    gap: 2px;
   }
 
-  .project {
-    width: 200px;
-    padding: 18px 20px;
+  .game {
+    min-height: 76px;
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    gap: 24px;
     text-align: left;
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    font-size: 16px;
+    background: var(--raised);
   }
 
-  .project {
+  .game:hover:not(:disabled) {
+    background: var(--raised-hi);
+  }
+
+  .game:disabled {
+    opacity: 1;
+  }
+
+  .text {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
 
-  .project:hover:not(:disabled) {
-    border-color: var(--line-hi);
+  .name {
+    font-size: 16px;
+    font-weight: 600;
   }
 
-  .project:disabled {
-    cursor: default;
+  .desc {
+    font-size: 14px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .project.remote {
-    border-style: dashed;
-  }
-
-  .desc,
   .where {
-    color: var(--dim);
-    font-size: 12px;
-  }
-
-  .where:empty {
-    display: none;
-  }
-
-  .sub {
-    margin: -20px 0 24px;
-    text-align: center;
-    color: var(--dim);
+    flex: none;
     font-size: 13px;
-  }
-
-  .add {
     color: var(--dim);
-    border-style: dashed;
   }
 
+  .action {
+    flex: none;
+    min-width: 96px;
+    height: 36px;
+    padding: 0 14px;
+    display: grid;
+    place-items: center;
+    background: var(--raised-hi);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .empty,
   .hint {
-    margin-top: 20px;
     color: var(--dim);
     font-size: 14px;
   }
 
-  .error {
-    color: #ff8a8a;
-    font-size: 14px;
-  }
-
-  .link {
-    position: absolute;
-    top: 24px;
-    right: 40px;
-    background: none;
-    border: none;
-    color: var(--dim);
-    font-size: 13px;
-  }
-
-  .link:hover {
-    color: var(--text);
+  .empty {
+    text-align: center;
   }
 </style>

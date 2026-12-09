@@ -2,8 +2,10 @@ package forge
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -88,7 +90,8 @@ func TestMergePR(t *testing.T) {
 		if req["Do"] != "merge" {
 			t.Errorf("request = %v", req)
 		}
-		json.NewEncoder(w).Encode(map[string]any{"merged": true})
+		// Forgejo answers a successful merge with 200 and no body.
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
@@ -107,6 +110,128 @@ func TestMergePRConflict(t *testing.T) {
 	err := New(srv.URL, "secret").MergePR("studio", "mygame", 7)
 	if err == nil || !strings.Contains(err.Error(), "merge conflicts") {
 		t.Fatalf("err = %v, want merge conflicts", err)
+	}
+}
+
+// pageOf serves page (1-based, from the request) of n items of size limit.
+func pageOf(r *http.Request, n int) (from, to int) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if limit <= 0 {
+		limit = 50
+	}
+	if page <= 0 {
+		page = 1
+	}
+	from = (page - 1) * limit
+	to = from + limit
+	if from > n {
+		from = n
+	}
+	if to > n {
+		to = n
+	}
+	return from, to
+}
+
+func TestListIssuesPages(t *testing.T) {
+	const n = 73
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/repos/studio/mygame/issues" || r.URL.Query().Get("state") != "all" {
+			t.Errorf("request = %s", r.URL)
+		}
+		pages = append(pages, r.URL.Query().Get("page"))
+		from, to := pageOf(r, n)
+		out := []Issue{}
+		for i := from; i < to; i++ {
+			out = append(out, Issue{Number: i + 1, Title: fmt.Sprintf("task %d", i+1)})
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+	defer srv.Close()
+
+	issues, err := New(srv.URL, "secret").ListIssues("studio", "mygame")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != n || issues[0].Number != 1 || issues[n-1].Number != n {
+		t.Fatalf("got %d issues", len(issues))
+	}
+	if strings.Join(pages, ",") != "1,2" {
+		t.Fatalf("pages fetched = %v", pages)
+	}
+}
+
+// commentServer serves n repo comments with IDs 1..n, oldest first like
+// Forgejo, and X-Total-Count when withTotal is set.
+func commentServer(t *testing.T, n int, withTotal bool, pages *[]string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/repos/studio/mygame/issues/comments" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		*pages = append(*pages, r.URL.Query().Get("page"))
+		from, to := pageOf(r, n)
+		out := []IssueComment{}
+		for i := from; i < to; i++ {
+			out = append(out, IssueComment{ID: int64(i + 1), IssueURL: "https://forge/studio/mygame/issues/1"})
+		}
+		if withTotal {
+			w.Header().Set("X-Total-Count", strconv.Itoa(n))
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+}
+
+func TestListRepoCommentsKeepsNewest(t *testing.T) {
+	for _, withTotal := range []bool{true, false} {
+		var pages []string
+		srv := commentServer(t, 230, withTotal, &pages)
+		got, err := New(srv.URL, "secret").ListRepoComments("studio", "mygame", 2)
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 100 || got[0].ID != 131 || got[99].ID != 230 {
+			t.Fatalf("withTotal=%v: got %d comments, first %d, last %d", withTotal, len(got), got[0].ID, got[len(got)-1].ID)
+		}
+		for i := 1; i < len(got); i++ {
+			if got[i].ID <= got[i-1].ID {
+				t.Fatalf("withTotal=%v: not sorted ascending at %d", withTotal, i)
+			}
+		}
+		if withTotal && strings.Join(pages, ",") != "1,3,4,5" {
+			t.Fatalf("pages fetched = %v, want 1 then the last three", pages)
+		}
+	}
+}
+
+func TestListRepoCommentsFew(t *testing.T) {
+	var pages []string
+	srv := commentServer(t, 70, true, &pages)
+	defer srv.Close()
+	got, err := New(srv.URL, "secret").ListRepoComments("studio", "mygame", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 70 || got[0].ID != 1 || got[69].ID != 70 {
+		t.Fatalf("got %d comments", len(got))
+	}
+	if strings.Join(pages, ",") != "1,2" {
+		t.Fatalf("pages fetched = %v", pages)
+	}
+}
+
+func TestPathsAreEscaped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/api/v1/repos/my%20studio/a%3Fb/issues/4" {
+			t.Errorf("path = %q", r.URL.EscapedPath())
+		}
+		json.NewEncoder(w).Encode(Issue{Number: 4})
+	}))
+	defer srv.Close()
+	if _, err := New(srv.URL, "secret").GetIssue("my studio", "a?b", 4); err != nil {
+		t.Fatal(err)
 	}
 }
 

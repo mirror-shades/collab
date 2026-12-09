@@ -95,10 +95,15 @@ func SplitRepoURL(repoURL string) (owner, repo string, err error) {
 	return owner, repo, nil
 }
 
+// repoPath is the API path of a repository, with owner and name escaped.
+func repoPath(owner, repo string) string {
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+}
+
 // CreatePR opens a pull request from head into base.
 func (c *Client) CreatePR(owner, repo, title, head, base, body string) (*PullRequest, error) {
 	var pr PullRequest
-	err := c.do(http.MethodPost, fmt.Sprintf("/repos/%s/%s/pulls", owner, repo), map[string]any{
+	err := c.do(http.MethodPost, repoPath(owner, repo)+"/pulls", map[string]any{
 		"title": title,
 		"head":  head,
 		"base":  base,
@@ -116,7 +121,7 @@ func (c *Client) CreatePR(owner, repo, title, head, base, body string) (*PullReq
 func (c *Client) OpenPR(owner, repo, head, base string) (*PullRequest, error) {
 	for page := 1; page <= 10; page++ {
 		var batch []PullRequest
-		path := fmt.Sprintf("/repos/%s/%s/pulls?state=open&limit=50&page=%d", owner, repo, page)
+		path := fmt.Sprintf("%s/pulls?state=open&limit=50&page=%d", repoPath(owner, repo), page)
 		if err := c.do(http.MethodGet, path, nil, &batch); err != nil {
 			return nil, err
 		}
@@ -134,24 +139,14 @@ func (c *Client) OpenPR(owner, repo, head, base string) (*PullRequest, error) {
 
 // MergePR merges a pull request. It returns a readable error when the
 // forge refuses (conflicts, required checks, and so on).
+//
+// Forgejo answers a successful merge with 200 and an empty body, and a
+// refusal with 405 or 409 and {"message": ...}; so any 2xx means merged, and
+// the refusal's message comes back as the error.
 func (c *Client) MergePR(owner, repo string, index int) error {
-	var res struct {
-		Merged  bool   `json:"merged"`
-		Message string `json:"message"`
-	}
-	err := c.do(http.MethodPost, fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", owner, repo, index), map[string]any{
+	return c.do(http.MethodPost, fmt.Sprintf("%s/pulls/%d/merge", repoPath(owner, repo), index), map[string]any{
 		"Do": "merge",
-	}, &res)
-	if err != nil {
-		return err
-	}
-	if !res.Merged {
-		if res.Message == "" {
-			res.Message = "the forge did not merge the change"
-		}
-		return fmt.Errorf("%s", res.Message)
-	}
-	return nil
+	}, nil)
 }
 
 // CurrentUser returns the account the token belongs to.
@@ -209,17 +204,29 @@ func (c *Client) CreateOrgRepo(org, name, description string) (*Repo, error) {
 	return &r, nil
 }
 
-// ListIssues returns the open and closed issues (pull requests excluded).
+// ListIssues returns the open and closed issues (pull requests excluded),
+// paging through up to 20 pages of 50.
 func (c *Client) ListIssues(owner, repo string) ([]Issue, error) {
-	var out []Issue
-	err := c.do(http.MethodGet, fmt.Sprintf("/repos/%s/%s/issues?state=all&type=issues&limit=50", owner, repo), nil, &out)
-	return out, err
+	const limit = 50
+	var all []Issue
+	for page := 1; page <= 20; page++ {
+		var batch []Issue
+		path := fmt.Sprintf("%s/issues?state=all&type=issues&limit=%d&page=%d", repoPath(owner, repo), limit, page)
+		if err := c.do(http.MethodGet, path, nil, &batch); err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < limit {
+			break
+		}
+	}
+	return all, nil
 }
 
 // GetIssue returns one issue.
 func (c *Client) GetIssue(owner, repo string, index int) (*Issue, error) {
 	var issue Issue
-	if err := c.do(http.MethodGet, fmt.Sprintf("/repos/%s/%s/issues/%d", owner, repo, index), nil, &issue); err != nil {
+	if err := c.do(http.MethodGet, fmt.Sprintf("%s/issues/%d", repoPath(owner, repo), index), nil, &issue); err != nil {
 		return nil, err
 	}
 	return &issue, nil
@@ -228,7 +235,7 @@ func (c *Client) GetIssue(owner, repo string, index int) (*Issue, error) {
 // CreateIssue opens a new issue.
 func (c *Client) CreateIssue(owner, repo, title, body string) (*Issue, error) {
 	var issue Issue
-	err := c.do(http.MethodPost, fmt.Sprintf("/repos/%s/%s/issues", owner, repo), map[string]any{
+	err := c.do(http.MethodPost, repoPath(owner, repo)+"/issues", map[string]any{
 		"title": title,
 		"body":  body,
 	}, &issue)
@@ -241,7 +248,7 @@ func (c *Client) CreateIssue(owner, repo, title, body string) (*Issue, error) {
 // EditIssue patches an issue (assignees, state, title, ...).
 func (c *Client) EditIssue(owner, repo string, index int, patch map[string]any) (*Issue, error) {
 	var issue Issue
-	if err := c.do(http.MethodPatch, fmt.Sprintf("/repos/%s/%s/issues/%d", owner, repo, index), patch, &issue); err != nil {
+	if err := c.do(http.MethodPatch, fmt.Sprintf("%s/issues/%d", repoPath(owner, repo), index), patch, &issue); err != nil {
 		return nil, err
 	}
 	return &issue, nil
@@ -269,42 +276,105 @@ func (c IssueComment) Issue() int {
 	return n
 }
 
-// ListRepoComments returns the comments on every issue in the repo, oldest
-// first, stopping after maxPages pages of 50.
+// commentsHardCap bounds how many pages ListRepoComments walks when the forge
+// does not say how many comments there are.
+const commentsHardCap = 200
+
+// ListRepoComments returns the newest comments on the repo's issues, at most
+// maxPages*50 of them, sorted by ID ascending (oldest first).
+//
+// Forgejo lists repo comments oldest first and has no sort parameter, so
+// reading the first maxPages pages would drop the newest comments on a busy
+// repo. Instead the first page is read along with X-Total-Count, which says
+// where the last page is; then only the last pages are read (one extra when
+// the last page is partial, so a full maxPages*50 can be returned). If the
+// forge does not send X-Total-Count, every page is read up to
+// commentsHardCap pages and the newest are kept. Comments are de-duplicated
+// by ID, since one posted between requests shifts the pages.
 func (c *Client) ListRepoComments(owner, repo string, maxPages int) ([]IssueComment, error) {
 	const limit = 50
-	var all []IssueComment
-	for page := 1; page <= maxPages; page++ {
+	if maxPages < 1 {
+		return nil, nil
+	}
+	base := repoPath(owner, repo) + "/issues/comments"
+	fetch := func(page int) ([]IssueComment, http.Header, error) {
 		var batch []IssueComment
-		path := fmt.Sprintf("/repos/%s/%s/issues/comments?limit=%d&page=%d", owner, repo, limit, page)
-		if err := c.do(http.MethodGet, path, nil, &batch); err != nil {
-			return nil, err
-		}
-		all = append(all, batch...)
-		if len(batch) < limit {
-			break
+		h, err := c.doHeader(http.MethodGet, fmt.Sprintf("%s?limit=%d&page=%d", base, limit, page), nil, &batch)
+		return batch, h, err
+	}
+
+	first, h, err := fetch(1)
+	if err != nil {
+		return nil, err
+	}
+	all := first
+	if len(first) == limit {
+		total, terr := strconv.Atoi(h.Get("X-Total-Count"))
+		if terr == nil && total >= 0 {
+			last := (total + limit - 1) / limit
+			start := last - maxPages // one extra page covers a partial last page
+			if start < 2 {
+				start = 2
+			} else {
+				all = nil // page 1 is older than everything wanted
+			}
+			for page := start; page <= last; page++ {
+				batch, _, err := fetch(page)
+				if err != nil {
+					return nil, err
+				}
+				all = append(all, batch...)
+			}
+		} else {
+			for page := 2; page <= commentsHardCap; page++ {
+				batch, _, err := fetch(page)
+				if err != nil {
+					return nil, err
+				}
+				all = append(all, batch...)
+				if len(batch) < limit {
+					break
+				}
+			}
 		}
 	}
+
 	sort.SliceStable(all, func(i, j int) bool { return all[i].ID < all[j].ID })
-	return all, nil
+	out := all[:0]
+	for i, cm := range all {
+		if i > 0 && cm.ID == all[i-1].ID {
+			continue
+		}
+		out = append(out, cm)
+	}
+	if max := maxPages * limit; len(out) > max {
+		out = out[len(out)-max:]
+	}
+	return out, nil
 }
 
 // CommentIssue adds a comment to an issue.
 func (c *Client) CommentIssue(owner, repo string, index int, body string) error {
-	return c.do(http.MethodPost, fmt.Sprintf("/repos/%s/%s/issues/%d/comments", owner, repo, index), map[string]any{
+	return c.do(http.MethodPost, fmt.Sprintf("%s/issues/%d/comments", repoPath(owner, repo), index), map[string]any{
 		"body": body,
 	}, nil)
 }
 
 func (c *Client) do(method, path string, in, out any) error {
-	err := c.send(method, path, in, out)
+	_, err := c.doHeader(method, path, in, out)
+	return err
+}
+
+// doHeader is do, also returning the response headers.
+func (c *Client) doHeader(method, path string, in, out any) (http.Header, error) {
+	h, err := c.send(method, path, in, out)
 	var se *scopeError
 	if Refresh == nil || !errors.As(err, &se) {
-		return err
+		return h, err
 	}
 	token, rerr := Refresh(c.Token)
 	if rerr != nil {
-		return fmt.Errorf("%v (and getting new access from the server failed: %v)", err, rerr)
+		return nil, fmt.Errorf("%v (and getting new access from the server failed: %v)", err, rerr)
 	}
 	c.Token = token
 	return c.send(method, path, in, out)
@@ -315,19 +385,21 @@ type scopeError struct{ msg string }
 
 func (e *scopeError) Error() string { return e.msg }
 
-func (c *Client) send(method, path string, in, out any) error {
+// send makes one request. A 2xx response with an empty body is success even
+// when out is set (out is then left as it was).
+func (c *Client) send(method, path string, in, out any) (http.Header, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		body = bytes.NewReader(b)
 	}
 
 	req, err := http.NewRequest(method, c.BaseURL+"/api/v1"+path, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "token "+c.Token)
 	req.Header.Set("Accept", "application/json")
@@ -337,7 +409,7 @@ func (c *Client) send(method, path string, in, out any) error {
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -354,13 +426,15 @@ func (c *Client) send(method, path string, in, out any) error {
 			e.Message = resp.Status
 		}
 		if resp.StatusCode == http.StatusForbidden && strings.Contains(e.Message, "required scope") {
-			return &scopeError{e.Message}
+			return nil, &scopeError{e.Message}
 		}
-		return fmt.Errorf("%s", e.Message)
+		return nil, fmt.Errorf("%s", e.Message)
 	}
 
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil && err != io.EOF {
+			return nil, err
+		}
 	}
-	return nil
+	return resp.Header, nil
 }

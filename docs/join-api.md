@@ -52,6 +52,22 @@ repositories (`GET /api/v1/orgs/{org}/repos`) and downloads a game when the
 person clicks it. Older servers sent `repo_url` (one game) instead of `org`;
 the app still accepts that and treats the repo's owner as the organization.
 
+## `POST /api/check`
+
+Says whether an invite would be accepted, without using it up. The app
+calls it on the invite screen, so a mistyped, used or expired code is
+caught there instead of after the person has filled in setup.
+
+Request: `{"invite": "abc123"}`
+
+Success `200`: `{"ok": true}`
+
+Errors are as for `/api/join`: `400` no invite, `403` invalid, used or
+expired, `429` too many attempts. It shares the join rate limit, so
+checking is no faster a way to guess codes than joining. A server without
+this endpoint answers `404`; the app then lets the code through and leaves
+the check to the join.
+
 ## `POST /api/refresh`
 
 Swaps a member's token for one with the scopes the app needs now. Tokens

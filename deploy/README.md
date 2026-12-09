@@ -80,7 +80,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now collab-server
 ```
 
-Caddy is already configured to send `/api/join` to it.
+Caddy is already configured to send `/api/join` and `/api/refresh` to it.
 
 ## 5. Check it
 

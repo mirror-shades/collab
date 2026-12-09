@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -39,7 +40,9 @@ func TestIssueBoard(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"number": 7, "title": "add dash", "state": "open"})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/studio/game/issues/3":
-			json.NewEncoder(w).Encode(map[string]any{"number": 3, "assignees": []map[string]string{{"login": "sam"}}})
+			json.NewEncoder(w).Encode(map[string]any{"number": 3, "title": "snappier jump", "state": "open", "pull_request": nil, "assignees": []map[string]string{{"login": "sam"}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/studio/game/issues/5":
+			json.NewEncoder(w).Encode(map[string]any{"number": 5, "title": "a pull request", "state": "open", "pull_request": map[string]any{}})
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/repos/studio/game/issues/3":
 			var patch map[string]any
 			json.NewDecoder(r.Body).Decode(&patch)
@@ -88,11 +91,25 @@ func TestIssueBoard(t *testing.T) {
 		t.Fatalf("Me without a forge = %q", me)
 	}
 
+	one, err := Get(cfg, "3")
+	if err != nil || one.Title != "snappier jump" || one.ClaimedBy != "sam" || one.Comments != nil {
+		t.Fatalf("Get = %+v, %v", one, err)
+	}
+	if one, err = GetWithComments(cfg, "3"); err != nil || len(one.Comments) != 2 || one.Comments[0].By != "sam-2" {
+		t.Fatalf("GetWithComments = %+v, %v", one, err)
+	}
+	if _, err := Get(cfg, "5"); err == nil {
+		t.Fatal("Get returned a pull request as a task")
+	}
+	if _, err := Get(cfg, "x"); err == nil {
+		t.Fatal("Get accepted a bad id")
+	}
+
 	if _, err := Create(cfg, "add dash", "Sam"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := Claim(cfg, "3", "Sam"); err != nil {
+	if err := Claim(cfg, "3"); err != nil {
 		t.Fatal(err)
 	}
 	if len(patched) != 1 || patched[0]["assignees"] == nil {
@@ -127,7 +144,32 @@ func TestClaimRejectsOtherAssignee(t *testing.T) {
 		Token:     "secret",
 		ForgeUser: "sam",
 	}
-	if err := Claim(cfg, "9", "Sam"); err == nil {
+	if err := Claim(cfg, "9"); err == nil {
 		t.Fatal("expected a claim conflict")
+	}
+}
+
+// A game that is not on the studio server has an empty board, and changes
+// to it say why they can't be made.
+func TestNoBoard(t *testing.T) {
+	cfg := &config.Config{Name: "Sam", ForgeURL: "http://127.0.0.1:1", Token: "secret"} // no RepoURL
+	list, err := Load(cfg)
+	if err != nil || list == nil || len(list) != 0 {
+		t.Fatalf("Load = %+v, %v; want an empty list", list, err)
+	}
+	if _, err := Create(cfg, "add dash", "Sam"); !errors.Is(err, ErrNoBoard) {
+		t.Errorf("Create: %v", err)
+	}
+	if err := Claim(cfg, "3"); !errors.Is(err, ErrNoBoard) {
+		t.Errorf("Claim: %v", err)
+	}
+	if err := Complete(cfg, "3", ""); !errors.Is(err, ErrNoBoard) {
+		t.Errorf("Complete: %v", err)
+	}
+	if err := AddComment(cfg, "3", "hi"); !errors.Is(err, ErrNoBoard) {
+		t.Errorf("AddComment: %v", err)
+	}
+	if _, err := Get(cfg, "3"); !errors.Is(err, ErrNoBoard) {
+		t.Errorf("Get: %v", err)
 	}
 }

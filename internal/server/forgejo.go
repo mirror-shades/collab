@@ -280,12 +280,16 @@ func (f *Forgejo) mintToken(ctx context.Context, username, pw, name string) (str
 	body := map[string]any{"name": name, "scopes": tokenScopes}
 
 	err := f.requestBasic(ctx, http.MethodPost, path, username, pw, body, &out)
-	if err != nil {
-		// Older forges only understand the "all" scope.
+	if scopesRejected(err) {
+		// Older forges only understand the "all" scope. Only fall back when
+		// the forge turned the scopes down: "all" grants far more, so a
+		// network blip, a 5xx or an auth failure must not lead to it.
 		body["scopes"] = []string{"all"}
 		if err2 := f.requestBasic(ctx, http.MethodPost, path, username, pw, body, &out); err2 != nil {
 			return "", err
 		}
+	} else if err != nil {
+		return "", err
 	}
 
 	token := out.Token
@@ -296,6 +300,13 @@ func (f *Forgejo) mintToken(ctx context.Context, username, pw, name string) (str
 		return "", fmt.Errorf("forge returned an empty token")
 	}
 	return token, nil
+}
+
+// scopesRejected reports whether a token request failed because the forge
+// does not understand the scopes it was given (400 or 422), as opposed to
+// failing for any other reason.
+func scopesRejected(err error) bool {
+	return isStatus(err, http.StatusBadRequest) || isStatus(err, http.StatusUnprocessableEntity)
 }
 
 func (f *Forgejo) requestBasic(ctx context.Context, method, path, user, pass string, in, out any) error {

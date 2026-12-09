@@ -1,40 +1,154 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 
 	"collab/internal/config"
 	"collab/internal/game"
 )
 
-func TestStatusAndTasks(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("COLLAB_CONFIG_DIR", dir)
+// fakeBoard is a forge whose only repository, studio/game, has an issue
+// tracker kept in memory: enough for the task board.
+func fakeBoard(t *testing.T) (forgeURL string) {
+	t.Helper()
+	type comment struct {
+		id    int
+		issue int
+		login string
+		body  string
+	}
+	var (
+		mu       sync.Mutex
+		issues   []map[string]any
+		comments []comment
+	)
+	const repo = "/api/v1/repos/studio/game/issues"
+	issue := func(n int) map[string]any {
+		if n < 1 || n > len(issues) {
+			return nil
+		}
+		return issues[n-1]
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		notFound := func() { http.Error(w, `{"message":"not found"}`, http.StatusNotFound) }
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
 
-	cfg := &config.Config{Name: "Sam", GameDir: dir, Harness: "opencode"}
+		rest, onRepo := strings.CutPrefix(r.URL.Path, repo)
+		switch {
+		case r.URL.Path == "/api/v1/user":
+			json.NewEncoder(w).Encode(map[string]string{"login": "sam"})
+		case !onRepo:
+			notFound()
+		case rest == "" && r.Method == http.MethodGet:
+			json.NewEncoder(w).Encode(issues)
+		case rest == "" && r.Method == http.MethodPost:
+			i := map[string]any{"number": len(issues) + 1, "title": body["title"], "body": body["body"], "state": "open", "pull_request": nil}
+			issues = append(issues, i)
+			json.NewEncoder(w).Encode(i)
+		case rest == "/comments":
+			out := []map[string]any{}
+			for _, c := range comments {
+				out = append(out, map[string]any{
+					"id": c.id, "body": c.body, "user": map[string]string{"login": c.login},
+					"issue_url": fmt.Sprintf("%s/studio/game/issues/%d", forgeURL, c.issue),
+				})
+			}
+			json.NewEncoder(w).Encode(out)
+		default:
+			num, sub, _ := strings.Cut(strings.TrimPrefix(rest, "/"), "/")
+			n, _ := strconv.Atoi(num)
+			i := issue(n)
+			switch {
+			case i == nil:
+				notFound()
+			case sub == "" && r.Method == http.MethodGet:
+				json.NewEncoder(w).Encode(i)
+			case sub == "" && r.Method == http.MethodPatch:
+				for k, v := range body {
+					i[k] = v
+				}
+				json.NewEncoder(w).Encode(i)
+			case sub == "comments" && r.Method == http.MethodPost:
+				comments = append(comments, comment{id: len(comments) + 1, issue: n, login: "sam", body: body["body"].(string)})
+				w.WriteHeader(http.StatusCreated)
+				w.Write([]byte(`{}`))
+			default:
+				notFound()
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	forgeURL = srv.URL
+	return forgeURL
+}
+
+// boardGame makes a game folder whose origin is studio/game on forgeURL,
+// and a config that has it open, so the task board is fakeBoard's.
+func boardGame(t *testing.T, forgeURL string) (dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	t.Setenv("COLLAB_CONFIG_DIR", t.TempDir())
+	gitIn(t, dir, "init", "-q")
+	gitIn(t, dir, "remote", "add", "origin", forgeURL+"/studio/game.git")
+	cfg := &config.Config{Name: "Sam", ForgeUser: "sam", GameDir: dir, Harness: "opencode", ForgeURL: forgeURL, Token: "tok", Org: "studio"}
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+func TestStatusAndTasks(t *testing.T) {
+	dir := boardGame(t, fakeBoard(t))
+	os.WriteFile(filepath.Join(dir, "project.godot"), []byte("[application]\nconfig/name=\"Our Game\"\n"), 0o644)
 
 	app := &App{}
 	if err := app.AddTask("make the jump snappier"); err != nil {
 		t.Fatal(err)
 	}
-
 	st := app.Status()
-	if st.Assistant != "OpenCode" {
-		t.Fatalf("assistant = %q", st.Assistant)
-	}
-	if st.TasksOpen != 1 {
-		t.Fatalf("open tasks = %d, want 1", st.TasksOpen)
+	if st.Game != "Our Game" || st.Dir != dir || st.Me != "Sam" || st.BoardMe != "sam" {
+		t.Fatalf("status = %+v", st)
 	}
 
 	list := app.Tasks()
 	if len(list) != 1 || list[0].Title != "make the jump snappier" {
 		t.Fatalf("tasks = %+v", list)
 	}
+	if err := app.Comment(list[0].ID, "maybe gate it behind a perk"); err != nil {
+		t.Fatal(err)
+	}
+	got := app.Tasks()[0].Comments
+	if len(got) != 1 || got[0].Text != "maybe gate it behind a perk" || got[0].By != "sam" {
+		t.Fatalf("comments = %+v", got)
+	}
+}
+
+// The window calls several methods at once; run with -race to check the
+// shared config.
+func TestConcurrentCalls(t *testing.T) {
+	boardGame(t, fakeBoard(t))
+	app := &App{}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(4)
+		go func() { defer wg.Done(); app.Status() }()
+		go func() { defer wg.Done(); app.Tasks() }()
+		go func() { defer wg.Done(); app.SubmitState() }()
+		go func() { defer wg.Done(); app.SetName("Sam") }()
+	}
+	wg.Wait()
 }
 
 func TestUpdateWithoutRepo(t *testing.T) {
@@ -64,14 +178,14 @@ func TestProjectsAndComments(t *testing.T) {
 
 	// joined: the studio server is unreachable here, which Projects reports
 	const forge = "http://127.0.0.1:1"
-	if err := (&config.Config{ForgeURL: forge, Token: "tok", Org: "studio", ForgeUser: "sam"}).Save(); err != nil {
+	if err := (&config.Config{Name: "Sam", ForgeURL: forge, Token: "tok", Org: "studio", ForgeUser: "sam"}).Save(); err != nil {
 		t.Fatal(err)
 	}
 	app = &App{}
 	if err := app.SaveSetup("claude", dev); err != nil {
 		t.Fatal(err)
 	}
-	if s := app.GetSetup(); !s.Joined || !s.Configured || s.Harness != "claude" || s.User != "sam" {
+	if s := app.GetSetup(); !s.Joined || !s.Configured || s.Harness != "claude" || s.Name != "Sam" {
 		t.Fatalf("setup = %+v", s)
 	}
 	if err := app.SaveSetup("custom", dev); err == nil {
@@ -102,29 +216,22 @@ func TestProjectsAndComments(t *testing.T) {
 	if err := app.OpenProject(godot); err != nil {
 		t.Fatal(err)
 	}
-	if st := app.Status(); st.Game != "Our Game" || st.Assistant != "Claude Code" {
+	if st := app.Status(); st.Game != "Our Game" {
 		t.Fatalf("status = %+v", st)
 	}
 
-	// tasks of a studio game live on the server; a folder with no remote
-	// keeps them on this computer, which this test can check offline
+	// tasks live on the server: a folder that isn't there has no board
 	offline := filepath.Join(dev, "offline")
 	os.MkdirAll(offline, 0o755)
 	os.WriteFile(filepath.Join(offline, "project.godot"), []byte("[application]\n"), 0o644)
 	if err := app.OpenProject(offline); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := app.AddTask("Bug: double jump"); err != nil {
-		t.Fatal(err)
+	if list := app.Tasks(); len(list) != 0 {
+		t.Fatalf("tasks = %+v", list)
 	}
-	id := app.Tasks()[0].ID
-	if err := app.Comment(id, "maybe gate it behind a perk"); err != nil {
-		t.Fatal(err)
-	}
-	got := app.Tasks()[0].Comments
-	if len(got) != 1 || got[0].Text != "maybe gate it behind a perk" || got[0].By == "" {
-		t.Fatalf("comments = %+v", got)
+	if err := app.AddTask("Bug: double jump"); err == nil || !strings.Contains(err.Error(), "not on the studio server") {
+		t.Fatalf("AddTask off the server: %v", err)
 	}
 }
 

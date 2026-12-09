@@ -10,6 +10,7 @@ import (
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"collab/internal/config"
 	"collab/internal/forge"
 	"collab/internal/game"
 	"collab/internal/tasks"
@@ -87,7 +88,7 @@ func (a *App) InstallGit() (string, error) {
 // first change, then opened. description says what the game is; kind is
 // "2d" or "3d".
 func (a *App) NewGame(name, description, kind string) (Project, error) {
-	cfg := a.config()
+	cfg := a.snapshot()
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	if kind != "2d" && kind != "3d" {
 		return Project{}, fmt.Errorf("pick 2D or 3D")
@@ -106,13 +107,11 @@ func (a *App) NewGame(name, description, kind string) (Project, error) {
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 		return Project{}, fmt.Errorf("%s already exists and is not empty", dir)
 	}
-	return a.newServerGame(strings.TrimSpace(name), strings.TrimSpace(description), kind, folder, dir)
-}
+	title := strings.TrimSpace(name)
+	description = strings.TrimSpace(description)
 
-// newServerGame creates the repository on the server, downloads it, adds
-// the templates and sends them back as the first change.
-func (a *App) newServerGame(title, description, kind, folder, dir string) (Project, error) {
-	cfg := a.config()
+	// create the repository on the server, download it, add the templates
+	// and send them back as the first change
 	summary := description
 	if summary == "" {
 		summary = title
@@ -212,7 +211,7 @@ renderer/rendering_method="forward_plus"
 // assistant, show the person's studio name and account, not whatever git
 // is set to globally on this computer.
 func (a *App) studioIdentity(dir string) error {
-	cfg := a.config()
+	cfg := a.snapshot()
 	if cfg.ForgeUser == "" {
 		return nil
 	}
@@ -226,12 +225,14 @@ func (a *App) studioIdentity(dir string) error {
 	return nil
 }
 
-// opened makes dir the current game.
+// opened makes dir the current game, pointing the task board and
+// submitting at its repository.
 func (a *App) opened(dir, cloneURL string) (Project, error) {
-	cfg := a.config()
-	cfg.GameDir = dir
-	game.SyncRepo(cfg)
-	if err := cfg.Save(); err != nil {
+	err := a.change(func(cfg *config.Config) {
+		cfg.GameDir = dir
+		game.SyncRepo(cfg)
+	})
+	if err != nil {
 		return Project{}, err
 	}
 	return Project{Name: projectName(dir), Dir: dir, CloneURL: cloneURL}, nil
@@ -266,7 +267,7 @@ type SubmitInfo struct {
 
 // SubmitState checks whether the open game has work ready to send.
 func (a *App) SubmitState() SubmitInfo {
-	cfg := a.config()
+	cfg := a.snapshot()
 	s := SubmitInfo{}
 	switch {
 	case !game.IsRepo(cfg.GameDir):
@@ -286,10 +287,8 @@ func (a *App) SubmitState() SubmitInfo {
 		s.Can = true
 		s.Title = s.Branch
 		if cfg.TaskID != "" {
-			for _, t := range a.Tasks() {
-				if t.ID == cfg.TaskID {
-					s.Title = t.Title
-				}
+			if t, err := tasks.Get(cfg, cfg.TaskID); err == nil {
+				s.Title = t.Title
 			}
 		}
 	}
@@ -303,7 +302,7 @@ func (a *App) Submit(title, body string) (string, error) {
 	if !st.Can {
 		return "", fmt.Errorf("%s", st.Reason)
 	}
-	cfg := a.config()
+	cfg := a.snapshot()
 	title = strings.TrimSpace(title)
 	if title == "" {
 		title = st.Branch
@@ -340,8 +339,12 @@ func (a *App) Submit(title, body string) (string, error) {
 		if err := tasks.Complete(cfg, cfg.TaskID, title); err != nil {
 			msg += " The task could not be marked done: " + err.Error()
 		} else {
-			cfg.TaskID = ""
-			_ = cfg.Save()
+			done := cfg.TaskID
+			_ = a.change(func(cfg *config.Config) {
+				if cfg.TaskID == done {
+					cfg.TaskID = ""
+				}
+			})
 			msg += " Task marked done."
 		}
 	}
@@ -356,9 +359,7 @@ func (a *App) SetName(name string) error {
 	if name == "" {
 		return fmt.Errorf("type your name")
 	}
-	cfg := a.config()
-	cfg.Name = name
-	return cfg.Save()
+	return a.change(func(cfg *config.Config) { cfg.Name = name })
 }
 
 // ---- desktop shortcut ----

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -46,6 +47,10 @@ func (s *InviteStore) Create(ttl time.Duration) (*Invite, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// re-read first so invites written by another process are kept
+	if err := s.reloadLocked(); err != nil {
+		return nil, err
+	}
 	s.invites[code] = inv
 	return inv, s.saveLocked()
 }
@@ -70,13 +75,37 @@ func (s *InviteStore) Take(code string) (*Invite, error) {
 	return inv, s.saveLocked()
 }
 
+// Valid reports whether code could be redeemed now, without using it up:
+// the app checks a code before asking for the person's name.
+func (s *InviteStore) Valid(code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.reloadLocked(); err != nil {
+		log.Printf("invites: check: %v", err)
+		return false
+	}
+	inv, ok := s.invites[code]
+	return ok && !inv.Used && (inv.ExpiresAt.IsZero() || time.Now().Before(inv.ExpiresAt))
+}
+
 // Release gives an invite back after a failed join.
+//
+// Like Take, it re-reads the file first, so invites the CLI created while
+// the join was running are not overwritten by a stale in-memory copy.
 func (s *InviteStore) Release(code string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.reloadLocked(); err != nil {
+		// saving now would clobber the file with stale data
+		log.Printf("invites: release %s: %v", code, err)
+		return
+	}
 	if inv, ok := s.invites[code]; ok {
 		inv.Used = false
-		_ = s.saveLocked()
+		if err := s.saveLocked(); err != nil {
+			log.Printf("invites: release %s: %v", code, err)
+		}
 	}
 }
 

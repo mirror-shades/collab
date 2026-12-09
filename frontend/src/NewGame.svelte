@@ -26,23 +26,21 @@
 
 <div class="page">
   <section class="box">
-    <div class="fields">
-      <div class="line">
-        <input bind:value={name} placeholder="game name" aria-label="Game name" {@attach (el) => el.focus()} />
-        <select bind:value={kind} aria-label="2D or 3D">
-          <option value="2d">2D</option>
-          <option value="3d">3D</option>
-        </select>
-      </div>
-
-      <textarea bind:value={description} rows="8" placeholder="description" aria-label="Description"></textarea>
+    <div class="line">
+      <input bind:value={name} placeholder="Game name" aria-label="Game name" {@attach (el) => el.focus()} />
+      <select bind:value={kind} aria-label="2D or 3D">
+        <option value="2d">2D</option>
+        <option value="3d">3D</option>
+      </select>
     </div>
+
+    <textarea bind:value={description} rows="8" placeholder="Description" aria-label="Description"></textarea>
 
     {#if error}<p class="error">{error}</p>{/if}
 
     <div class="row">
-      <button class="plain" onclick={onCancel} disabled={creating}>Cancel</button>
-      <button class="go" onclick={create} disabled={creating || !name.trim()}>{creating ? 'Creating...' : 'Create'}</button>
+      <button class="btn primary go" onclick={create} disabled={creating || !name.trim()}>{creating ? 'Creating...' : 'Create'}</button>
+      <button class="btn go" onclick={onCancel} disabled={creating}>Cancel</button>
     </div>
   </section>
 </div>
@@ -56,25 +54,15 @@
   }
 
   .box {
-    width: min(760px, 100%);
-    padding: 40px 48px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 48px;
-    text-align: center;
-  }
-
-  .fields {
-    display: grid;
+    width: min(560px, 100%);
+    display: flex;
+    flex-direction: column;
     gap: 12px;
-    max-width: 520px;
-    margin: 0 auto;
-    text-align: left;
   }
 
   .line {
     display: flex;
-    gap: 12px;
+    gap: 2px;
   }
 
   .line input {
@@ -84,6 +72,7 @@
 
   .line select {
     flex: none;
+    padding: 0 12px;
   }
 
   /* long text wraps and scrolls down, never sideways */
@@ -97,35 +86,18 @@
   }
 
   .error {
-    color: #ff8a8a;
-    font-size: 14px;
+    margin: 0;
   }
 
   .row {
     display: flex;
-    gap: 12px;
-    justify-content: center;
-    margin-top: 24px;
+    gap: 2px;
+    margin-top: 8px;
   }
 
   .go {
-    padding: 10px 40px;
-    background: var(--accent);
-    border: none;
-    border-radius: 10px;
-    color: white;
-    font-size: 16px;
-  }
-
-  .go:disabled {
-    opacity: 0.6;
-  }
-
-  .plain {
-    padding: 10px 24px;
-    background: none;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    font-size: 16px;
+    height: 48px;
+    padding: 0 28px;
+    font-size: 15px;
   }
 </style>

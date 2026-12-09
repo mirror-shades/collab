@@ -92,8 +92,18 @@ func serve(args []string) {
 		server.NewLimiter(10, 10*time.Minute),
 	)
 
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		// a join makes several forge calls, each with a 30s timeout
+		WriteTimeout:   3 * time.Minute,
+		IdleTimeout:    2 * time.Minute,
+		MaxHeaderBytes: 1 << 16,
+	}
 	log.Printf("listening on %s", *addr)
-	log.Fatal(http.ListenAndServe(*addr, s.Handler()))
+	log.Fatal(srv.ListenAndServe())
 }
 
 func invite(args []string) {

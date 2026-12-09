@@ -6,16 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"collab/internal/config"
 )
 
 func TestTaskCommand(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("COLLAB_CONFIG_DIR", dir)
-	if err := (&config.Config{Name: "Sam", GameDir: dir}).Save(); err != nil {
-		t.Fatal(err)
-	}
+	dir := boardGame(t, fakeBoard(t))
 	app := &App{}
 	if err := app.AddTask("make the jump snappier"); err != nil {
 		t.Fatal(err)

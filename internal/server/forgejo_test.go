@@ -125,3 +125,86 @@ func TestRefreshTokenOldScopes(t *testing.T) {
 		t.Fatalf("dead token: err = %v", err)
 	}
 }
+
+// mintToken falls back to the broad "all" scope only when the forge turns
+// the scopes down, never on a server error.
+func TestMintTokenScopeFallback(t *testing.T) {
+	cases := []struct {
+		name       string
+		status     int // reply to the scoped request
+		wantAll    bool
+		wantErr    bool
+		wantStatus int
+	}{
+		{"scopes not understood (422)", http.StatusUnprocessableEntity, true, false, 0},
+		{"scopes not understood (400)", http.StatusBadRequest, true, false, 0},
+		{"server error", http.StatusInternalServerError, false, true, http.StatusInternalServerError},
+		{"bad password", http.StatusUnauthorized, false, true, http.StatusUnauthorized},
+		{"forbidden", http.StatusForbidden, false, true, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			askedAll := false
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method+" "+r.URL.Path != "POST /api/v1/users/sam/tokens" {
+					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+					http.Error(w, "", http.StatusTeapot)
+					return
+				}
+				var body struct {
+					Scopes []string `json:"scopes"`
+				}
+				json.NewDecoder(r.Body).Decode(&body)
+				if len(body.Scopes) == 1 && body.Scopes[0] == "all" {
+					askedAll = true
+					w.WriteHeader(http.StatusCreated)
+					w.Write([]byte(`{"sha1":"broad"}`))
+					return
+				}
+				http.Error(w, `{"message":"nope"}`, tc.status)
+			}))
+			defer ts.Close()
+
+			f := NewForgejo(ts.URL, "admin", "studio")
+			got, err := f.mintToken(context.Background(), "sam", "pw", "collab-launcher")
+			if askedAll != tc.wantAll {
+				t.Fatalf("asked for all scopes = %v, want %v", askedAll, tc.wantAll)
+			}
+			if tc.wantErr {
+				if err == nil || !isStatus(err, tc.wantStatus) {
+					t.Fatalf("err = %v, want status %d", err, tc.wantStatus)
+				}
+				return
+			}
+			if err != nil || got != "broad" {
+				t.Fatalf("got %q, err %v", got, err)
+			}
+		})
+	}
+
+	// a network failure (the connection drops) must not fall back either
+	askedAll := false
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Scopes []string `json:"scopes"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		if len(body.Scopes) == 1 && body.Scopes[0] == "all" {
+			askedAll = true
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{"sha1":"broad"}`))
+			return
+		}
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.Close()
+	}))
+	defer ts.Close()
+	f := NewForgejo(ts.URL, "admin", "studio")
+	if _, err := f.mintToken(context.Background(), "sam", "pw", "collab-launcher"); err == nil || askedAll {
+		t.Fatalf("dropped connection: err = %v, asked for all scopes = %v", err, askedAll)
+	}
+}

@@ -3,7 +3,7 @@
   import { api, errText, ago } from './api.js'
   import Avatar from './Avatar.svelte'
 
-  let { onBack, onSetup } = $props()
+  let { onBack } = $props()
 
   // who claimed a task, for showing: several accounts can share a name
   const claimer = (t) => t.claimed_name || t.claimed_by
@@ -29,11 +29,12 @@
   let newTitle = $state('')
   let comment = $state('')
 
-  // sidebar: tab, search and filters
+  // sidebar: tab, search and filters (folded away until asked for)
   let tab = $state('active') // active | completed
   let query = $state('')
   let kind = $state('') // '' = all kinds, else a lowercased title prefix such as "bug"
   let who = $state('') // '' | mine | free
+  let filtersOpen = $state(false)
   let searchBox = $state(null)
 
   const isDone = (t) => /done|complete|closed|✓/i.test(t.status || '') // keep in step with tasks.Done
@@ -43,6 +44,14 @@
     return m ? m[1].toLowerCase() : 'other'
   }
   const label = (k) => (k === 'other' ? 'Other' : k[0].toUpperCase() + k.slice(1))
+  // a title without its "Bug:" prefix: the kind shows on the line under it
+  const bare = (t) => (kindOf(t) === 'other' ? t.title : t.title.replace(/^[^:]*:\s*/, ''))
+  // the line under a task's title
+  const meta = (t) => {
+    const k = kindOf(t) === 'other' ? '' : label(kindOf(t)) + ' · '
+    if (isDone(t)) return k + (t.claimed_by ? `Done by ${claimer(t)}` : 'Done')
+    return k + (t.claimed_by ? claimer(t) : 'Nobody yet')
+  }
 
   const active = $derived(tasks.filter((t) => !isDone(t)))
   const completed = $derived(tasks.filter(isDone))
@@ -65,6 +74,7 @@
       return text.join('\n').toLowerCase().includes(q)
     })
   })
+  const filterCount = $derived((kind ? 1 : 0) + (who ? 1 : 0))
   const filtering = $derived(!!(query.trim() || kind || who))
   const clearFilters = () => ((query = ''), (kind = ''), (who = ''))
 
@@ -173,588 +183,652 @@
 
   function pick(t) {
     selectedId = selectedId === t.id ? '' : t.id
+    submitting = false
     message = ''
   }
 
   const lines = (s) => (s || '').split('\n').filter((l) => l.trim())
 </script>
 
-<div class="layout">
-  <aside>
-    <button class="big" onclick={play} disabled={busy === 'play'}>
-      {busy === 'play' ? 'STARTING...' : 'PLAY'}
-      {#if status?.engineMissing && busy !== 'play'}<small>downloads the game engine first</small>{/if}
-    </button>
-    <button class="big" onclick={build} disabled={busy === 'build'}>
-      BUILD
+<div class="screen">
+  <header>
+    <button class="game" onclick={onBack} title="All games">
+      {status?.game ?? ''}
+      <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
     </button>
 
-    <button class="big" onclick={openSubmit} disabled={busy === 'submit'} class:ready={submitInfo?.can}>
-      {busy === 'submit' ? 'SENDING...' : 'SUBMIT'}
-      <small>{submitInfo?.can ? 'your change is ready to send' : 'send your change to the team'}</small>
-    </button>
+    <span class="sync" title={status?.dir ?? ''}>
+      {#if !sync}
+        Checking...
+      {:else if sync.state === 'behind'}
+        <span class="dot new"></span>
+        {sync.behind} new update{sync.behind === 1 ? '' : 's'}
+        <button class="btn small" onclick={update} disabled={busy === 'update'}>{busy === 'update' ? 'Getting...' : 'Get'}</button>
+      {:else if sync.state === 'current'}
+        <span class="dot"></span><span title="Checked {ago(sync.checked, now)}">Up to date</span>
+      {:else if sync.state === 'offline'}
+        <span class="dot off"></span><span title="Can't reach the server · checked {ago(sync.checked, now)}">Offline</span>
+      {:else}
+        Not on the studio server
+      {/if}
+      {#if sync?.dirty}<span class="unsaved">· Unsaved work</span>{/if}
+    </span>
 
-    <div class="tools">
-      <div class="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'active'} class:on={tab === 'active'} onclick={() => (tab = 'active')}>
-          Active <span class="count">{active.length}</span>
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'completed'}
-          class:on={tab === 'completed'}
-          onclick={() => ((tab = 'completed'), (adding = false))}
-        >
-          Completed <span class="count">{completed.length}</span>
-        </button>
-        <button class="new-btn" onclick={startAdding} title="New task">+ New</button>
-      </div>
-
-      <input
-        class="search"
-        type="search"
-        bind:this={searchBox}
-        bind:value={query}
-        placeholder="Search tasks (Ctrl+F)"
-        onkeydown={(e) => e.key === 'Escape' && (query = '')}
-      />
-
-      <div class="filters">
-        <div class="chips">
-          <button class="chip" class:on={kind === ''} onclick={() => (kind = '')}>All</button>
-          {#each kinds as k (k)}
-            <button class="chip" class:on={kind === k} onclick={() => (kind = kind === k ? '' : k)}>{label(k)}</button>
-          {/each}
-        </div>
-        <select bind:value={who} aria-label="Who is working on it">
-          <option value="">Anyone</option>
-          <option value="mine">Mine</option>
-          <option value="free">Unclaimed</option>
-        </select>
-      </div>
+    <div class="actions">
+      <button class="btn primary" onclick={build} disabled={busy === 'build'} title={buildTask ? `Build: ${buildTask.title}` : 'Open your assistant'}>
+        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16l9-9 3 3-9 9H7z" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+        {busy === 'build' ? 'Opening...' : 'Build'}
+      </button>
+      <button class="btn" onclick={play} disabled={busy === 'play'} title={status?.engineMissing ? 'Downloads the game engine first' : ''}>
+        <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z" fill="currentColor" /></svg>
+        {busy === 'play' ? 'Starting...' : 'Play'}
+      </button>
+      <button class="btn" onclick={openSubmit} disabled={busy === 'submit'} title={submitInfo?.can ? 'Your change is ready to send' : ''}>
+        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-3-6z" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+        {busy === 'submit' ? 'Sending...' : 'Submit'}
+        {#if submitInfo?.can}<span class="dot new" aria-label="ready"></span>{/if}
+      </button>
     </div>
+  </header>
 
-    <div class="cards">
-      {#if adding}
-        <div class="card new">
-          <input
-            bind:value={newTitle}
-            placeholder="Bug: … or Feature: …"
-            {@attach (el) => el.focus()}
-            onkeydown={(e) => (e.key === 'Enter' ? addTask() : e.key === 'Escape' && (adding = false))}
-          />
-          <div class="row">
-            <button onclick={addTask}>Add</button>
-            <button class="plain" onclick={() => (adding = false)}>Cancel</button>
+  <div class="layout">
+    <aside>
+      <div class="tools">
+        <div class="tabbar">
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected={tab === 'active'} class:on={tab === 'active'} onclick={() => (tab = 'active')}>
+              To do · {active.length}
+            </button>
+            <button role="tab" aria-selected={tab === 'completed'} class:on={tab === 'completed'} onclick={() => ((tab = 'completed'), (adding = false))}>
+              Done · {completed.length}
+            </button>
           </div>
+          <button class="add" onclick={startAdding} title="New task" aria-label="New task">
+            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+        </div>
+
+        <div class="searchbar">
+          <input
+            type="search"
+            bind:this={searchBox}
+            bind:value={query}
+            placeholder="Search"
+            aria-label="Search tasks"
+            onkeydown={(e) => e.key === 'Escape' && (query = '')}
+          />
+          <button class="filter" class:on={filtersOpen || filterCount} aria-expanded={filtersOpen} onclick={() => (filtersOpen = !filtersOpen)}>
+            Filter{filterCount ? ` · ${filterCount}` : ''}
+          </button>
+        </div>
+
+        {#if filtersOpen}
+          <div class="filters">
+            <div class="chips">
+              <button class="chip" class:on={kind === ''} onclick={() => (kind = '')}>All</button>
+              {#each kinds as k (k)}
+                <button class="chip" class:on={kind === k} onclick={() => (kind = kind === k ? '' : k)}>{label(k)}</button>
+              {/each}
+            </div>
+            <div class="chips">
+              <button class="chip" class:on={who === ''} onclick={() => (who = '')}>Anyone</button>
+              <button class="chip" class:on={who === 'mine'} onclick={() => (who = 'mine')}>Mine</button>
+              <button class="chip" class:on={who === 'free'} onclick={() => (who = 'free')}>Nobody yet</button>
+            </div>
+          </div>
+        {/if}
+      </div>
+
+      <div class="cards">
+        {#if adding}
+          <div class="adding">
+            <input
+              bind:value={newTitle}
+              placeholder="Bug: … or Feature: …"
+              aria-label="New task"
+              {@attach (el) => el.focus()}
+              onkeydown={(e) => (e.key === 'Enter' ? addTask() : e.key === 'Escape' && (adding = false))}
+            />
+            <div class="row">
+              <button class="btn primary small" onclick={addTask}>Add</button>
+              <button class="btn small" onclick={() => (adding = false)}>Cancel</button>
+            </div>
+          </div>
+        {/if}
+
+        {#each shown as t (t.id)}
+          <button class="card" class:picked={t.id === selectedId} class:done={isDone(t)} onclick={() => pick(t)}>
+            <span class="title">{bare(t)}</span>
+            <span class="meta">{meta(t)}</span>
+          </button>
+        {:else}
+          {#if filtering}
+            <p class="empty">No matches · <button class="inline-link" onclick={clearFilters}>Clear</button></p>
+          {:else if !adding}
+            <p class="empty">{tab === 'active' ? 'No tasks' : 'Nothing done yet'}</p>
+          {/if}
+        {/each}
+      </div>
+    </aside>
+
+    <main>
+      {#if message}
+        <div class="message">
+          <p>{message}</p>
+          <button class="close" aria-label="Dismiss" onclick={() => (message = '')}>
+            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
         </div>
       {/if}
 
-      {#each shown as t (t.id)}
-        <button class="card" class:picked={t.id === selectedId} class:done={isDone(t)} onclick={() => pick(t)}>
-          <span class="title">{t.title}</span>
-          {#if t.notes}<span class="notes">{t.notes}</span>{/if}
-          {#if isDone(t)}
-            <span class="who">
-              {#if t.claimed_by}<Avatar src={t.claimed_avatar} name={claimer(t)} size={16} />{/if}
-              done{t.claimed_by ? ` by ${claimer(t)}` : ''}
-            </span>
-          {:else if t.claimed_by}
-            <span class="who"><Avatar src={t.claimed_avatar} name={claimer(t)} size={16} /> {claimer(t)} is on it</span>
-          {/if}
-        </button>
-      {:else}
-        {#if filtering}
-          <p class="empty">No tasks match. <button class="inline-link" onclick={clearFilters}>Clear search</button></p>
-        {:else if tab === 'active'}
-          <p class="empty">Nothing to do yet. Press + New to add an idea.</p>
-        {:else}
-          <p class="empty">Nothing finished yet.</p>
-        {/if}
-      {/each}
-    </div>
-  </aside>
-
-  <main>
-    <section class="panel">
-      <nav>
-        <button class="link" onclick={onBack}>Projects</button>
-        <button class="link" onclick={onSetup}>Setup</button>
-      </nav>
-
-      <h1>{status?.game ?? ''}</h1>
-      <p class="meta">{status?.assistant || 'No assistant'} @ {status?.dir ?? ''}</p>
-      <p class="meta">
-        {#if !sync}
-          Checking for updates...
-        {:else if sync.state === 'behind'}
-          {sync.behind} new update{sync.behind === 1 ? '' : 's'} from the team
-          <button class="inline" onclick={update} disabled={busy === 'update'}>
-            {busy === 'update' ? 'getting...' : 'get them'}
-          </button>
-        {:else if sync.state === 'current'}
-          Up to date (last checked {ago(sync.checked, now)})
-        {:else if sync.state === 'offline'}
-          Can't reach the server (last checked {ago(sync.checked, now)})
-        {:else}
-          Not on the studio server
-        {/if}
-        {#if sync?.dirty} · you have unsaved work{/if}
-      </p>
-
-      {#if message}<p class="message">{message}</p>{/if}
-
-      <div class="body">
-        {#if submitting}
-          <p class="dim">It goes into the shared game, and the task is marked done.</p>
-          <div class="form">
-            <label for="st">Title</label>
-            <input id="st" bind:value={subTitle} />
-            <label for="sb">What changed (optional)</label>
-            <textarea id="sb" rows="5" bind:value={subBody} placeholder="e.g. The jump is snappier and the double jump works again."></textarea>
-            <div class="reply">
-              <button onclick={sendSubmit} disabled={busy === 'submit'}>{busy === 'submit' ? 'Sending...' : 'Send'}</button>
-              <button class="plain" onclick={() => (submitting = false)}>Cancel</button>
-            </div>
+      {#if submitting}
+        <div class="form">
+          <input bind:value={subTitle} aria-label="Title" placeholder="Title" />
+          <textarea rows="6" bind:value={subBody} aria-label="What changed" placeholder="What changed (optional)"></textarea>
+          <div class="row">
+            <button class="btn primary big" onclick={sendSubmit} disabled={busy === 'submit'}>{busy === 'submit' ? 'Sending...' : 'Send'}</button>
+            <button class="btn big" onclick={() => (submitting = false)}>Cancel</button>
           </div>
-        {:else if selected}
-          <h2>{selected.title}</h2>
-          {#if isDone(selected)}
-            <p class="dim who">
-              {#if selected.claimed_by}<Avatar src={selected.claimed_avatar} name={claimer(selected)} size={20} />{/if}
-              Done{selected.claimed_by ? ` by ${claimer(selected)}` : ''}
-            </p>
-          {:else if selected.claimed_by}
-            <p class="dim who"><Avatar src={selected.claimed_avatar} name={claimer(selected)} size={20} /> {claimer(selected)} is on it</p>
-          {/if}
+        </div>
+      {:else if selected}
+        <article class="detail">
+          <h1 class:done={isDone(selected)}>{bare(selected)}</h1>
           {#each lines(selected.notes) as l}
             <p class="line">{l}</p>
-          {:else}
-            <p class="dim">No details yet.</p>
           {/each}
 
-          <div class="comments">
+          <section class="comments">
             {#each selected.comments ?? [] as c}
               <div class="comment">
-                {#if c.by}<Avatar src={c.avatar} name={c.name || c.by} size={24} />{/if}
-                <p>{#if c.by}<b>{c.name || c.by}:</b>{' '}{/if}{c.text}</p>
+                {#if c.by}<Avatar src={c.avatar} name={c.name || c.by} size={28} />{/if}
+                <div>
+                  {#if c.by}<b>{c.name || c.by}</b>{/if}
+                  <p>{c.text}</p>
+                </div>
               </div>
             {/each}
             <div class="reply">
               <input
                 bind:value={comment}
-                placeholder="Say something about this..."
+                placeholder="Add a comment"
+                aria-label="Add a comment"
                 onkeydown={(e) => e.key === 'Enter' && sendComment()}
               />
-              <button onclick={sendComment}>Send</button>
+              {#if comment.trim()}<button class="btn" onclick={sendComment}>Send</button>{/if}
             </div>
-          </div>
-        {:else}
-          <h2>Previous updates:</h2>
+          </section>
+        </article>
+      {:else}
+        <div class="home">
+          {#if submitInfo?.can}
+            <button class="ready" onclick={openSubmit}>
+              <span class="ready-title">{submitInfo.title}</span>
+              <span class="ready-branch">{submitInfo.branch}</span>
+            </button>
+          {/if}
           {#each history as c (c.hash)}
             <div class="change">
-              <p class="subject">{c.subject}</p>
-              {#each lines(c.body) as l}<p class="line">{l}</p>{/each}
-              <p class="dim small">{c.author} · {c.when}</p>
+              <div class="head">
+                <span class="subject">{c.subject}</span>
+                <span class="when">{c.author} · {c.when}</span>
+              </div>
+              {#each lines(c.body) as l}<p class="body">{l}</p>{/each}
             </div>
           {:else}
-            <p class="dim">Nothing yet. Pick an idea on the left and press BUILD.</p>
+            <p class="empty">No updates yet</p>
           {/each}
-        {/if}
-      </div>
-    </section>
-  </main>
+        </div>
+      {/if}
+    </main>
+  </div>
 </div>
 
 <style>
-  .layout {
-    display: grid;
-    grid-template-columns: 320px 1fr;
+  .screen {
+    display: flex;
+    flex-direction: column;
     height: 100vh;
+  }
+
+  /* ---- top bar ---- */
+  header {
+    height: 64px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    /* the menu button from App sits in the last 72px */
+    padding: 0 72px 0 24px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .game {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 40px;
+    padding: 0 8px;
+    margin-left: -8px;
+    font-size: 16px;
+    font-weight: 600;
+    max-width: 320px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .game svg {
+    flex: none;
+    color: var(--dim);
+  }
+
+  .game:hover {
+    background: var(--raised);
+  }
+
+  .sync {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    flex: none;
+    background: var(--dim);
+  }
+
+  .dot.new {
+    background: var(--mint);
+  }
+
+  .dot.off {
+    background: var(--warn);
+  }
+
+  .unsaved {
+    color: var(--warn);
+  }
+
+  .actions {
+    display: flex;
+    gap: 2px;
+  }
+
+  :global(.btn.small) {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  :global(.btn.big) {
+    height: 44px;
+    padding: 0 24px;
+    font-size: 15px;
+  }
+
+  /* ---- layout ---- */
+  .layout {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 360px 1fr;
   }
 
   aside {
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--line);
     min-height: 0;
-  }
-
-  .big {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    padding: 16px;
-    background: none;
-    border: none;
-    border-bottom: 1px solid var(--line);
-    font-size: 28px;
-    letter-spacing: 2px;
-  }
-
-  .big:hover {
-    background: var(--panel);
-  }
-
-  .big.ready {
-    color: var(--pick-line);
-  }
-
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    max-width: 560px;
-  }
-
-  .form label {
-    color: var(--dim);
-    font-size: 13px;
-  }
-
-  .form textarea {
-    resize: vertical;
-  }
-
-  .form .reply button.plain {
-    background: none;
-    border: 1px solid var(--line);
-    color: var(--dim);
-  }
-
-  .big:disabled {
-    opacity: 0.6;
-  }
-
-  .big small {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--dim);
-    font-size: 12px;
-    letter-spacing: 0;
+    background: var(--sunk);
   }
 
   .tools {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px 16px 4px;
+    gap: 12px;
+    padding: 24px 24px 16px;
+  }
+
+  .tabbar {
+    display: flex;
+    gap: 8px;
   }
 
   .tabs {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    border-bottom: 1px solid var(--line);
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 3px;
+    background: var(--bg);
   }
 
-  .tabs [role='tab'] {
-    padding: 8px 10px;
-    margin-bottom: -1px;
-    background: none;
-    border: none;
-    border-bottom: 2px solid transparent;
+  .tabs button {
+    height: 32px;
+    font-size: 13px;
     color: var(--dim);
-    font-size: 14px;
   }
 
-  .tabs [role='tab'].on {
+  .tabs button.on {
+    background: var(--raised);
     color: var(--text);
-    border-bottom-color: var(--accent);
+    font-weight: 600;
   }
 
-  .count {
-    margin-left: 2px;
-    padding: 0 6px;
-    border-radius: 8px;
-    background: var(--card);
-    font-size: 12px;
+  .add {
+    width: 38px;
+    display: grid;
+    place-items: center;
+    background: var(--raised);
   }
 
-  .new-btn {
-    margin-left: auto;
-    margin-bottom: 4px;
-    padding: 5px 12px;
-    background: var(--accent);
-    border: none;
-    border-radius: 8px;
-    color: white;
+  .add:hover {
+    background: var(--raised-hi);
+  }
+
+  .searchbar {
+    display: flex;
+    gap: 8px;
+  }
+
+  .searchbar input {
+    flex: 1;
+    min-width: 0;
+    height: 36px;
+    padding: 0 12px;
+    font-size: 14px;
+    background: var(--bg);
+  }
+
+  .filter {
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    color: var(--dim);
     font-size: 13px;
   }
 
-  .search {
-    width: 100%;
-    padding: 8px 12px;
-    font-size: 14px;
+  .filter.on {
+    color: var(--text);
+    background: var(--raised);
+    border-color: var(--raised);
   }
 
   .filters {
     display: flex;
-    align-items: flex-start;
+    flex-direction: column;
     gap: 8px;
   }
 
   .chips {
-    flex: 1;
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 2px;
   }
 
   .chip {
-    padding: 3px 10px;
-    background: none;
-    border: 1px solid var(--line);
-    border-radius: 12px;
+    height: 28px;
+    padding: 0 10px;
+    background: var(--bg);
     color: var(--dim);
     font-size: 12px;
   }
 
   .chip.on {
-    background: var(--card);
-    border-color: var(--line-hi);
+    background: var(--raised);
     color: var(--text);
+    font-weight: 600;
   }
 
-  .filters select {
-    padding: 3px 6px;
-    font-size: 12px;
+  .cards {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 16px;
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 24px;
+    text-align: left;
+  }
+
+  .card:hover {
+    background: var(--bg);
+  }
+
+  .card.picked {
+    background: var(--raised);
+    box-shadow: inset 3px 0 0 var(--primary);
+  }
+
+  .card .title {
+    font-size: 15px;
+    line-height: 1.35;
+  }
+
+  .card.picked .title {
+    font-weight: 600;
+  }
+
+  .card.done .title {
+    color: var(--dim);
+  }
+
+  .meta {
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  .adding {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 24px 16px;
+  }
+
+  .adding input {
+    height: 40px;
+    background: var(--bg);
+  }
+
+  .row {
+    display: flex;
+    gap: 2px;
   }
 
   .empty {
     color: var(--dim);
     font-size: 14px;
     text-align: center;
+    margin: 32px 0;
   }
 
   .inline-link {
-    background: none;
-    border: none;
+    color: var(--mint);
+    text-decoration: underline;
     padding: 0;
-    color: var(--text);
-    text-decoration: underline;
   }
 
-  .card.done .title {
-    color: var(--dim);
-    text-decoration: line-through;
-  }
-
-  .cards {
-    flex: 1;
-    overflow-y: auto;
-    padding: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .card {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 14px 18px;
-    text-align: left;
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 18px;
-  }
-
-  .card:hover {
-    border-color: var(--line-hi);
-  }
-
-  .card.picked {
-    background: var(--pick);
-    border-color: var(--pick-line);
-  }
-
-  .card .title {
-    font-size: 15px;
-  }
-
-  .card .notes {
-    padding-left: 12px;
-    color: #c4c4d0;
-    font-size: 14px;
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .card .who {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--dim);
-    font-size: 12px;
-  }
-
-  .who {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .card.new .row {
-    display: flex;
-    gap: 8px;
-  }
-
-  .card.new .row button {
-    padding: 6px 14px;
-    background: var(--accent);
-    border: none;
-    border-radius: 8px;
-    color: white;
-  }
-
-  .card.new .row .plain {
-    background: none;
-    color: var(--dim);
-  }
-
+  /* ---- right side ---- */
   main {
-    padding: 24px;
     min-height: 0;
-  }
-
-  .panel {
-    position: relative;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    padding: 28px 56px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 48px;
-    min-height: 0;
-  }
-
-  nav {
-    position: absolute;
-    top: 22px;
-    right: 40px;
-    display: flex;
-    gap: 16px;
-  }
-
-  .link {
-    background: none;
-    border: none;
-    color: var(--dim);
-    font-size: 13px;
-  }
-
-  .link:hover {
-    color: var(--text);
-  }
-
-  h1 {
-    margin: 0 0 10px;
-    font-size: 22px;
-    font-weight: 500;
-    text-decoration: underline;
-    text-underline-offset: 4px;
-  }
-
-  .meta {
-    margin: 2px 0;
-    font-size: 16px;
-  }
-
-  .inline {
-    padding: 2px 10px;
-    margin-left: 6px;
-    background: var(--accent);
-    border: none;
-    border-radius: 6px;
-    color: white;
-    font-size: 13px;
+    overflow-y: auto;
+    padding: 40px 56px;
   }
 
   .message {
-    margin: 14px 0 0;
-    padding: 10px 14px;
-    border-radius: 8px;
-    background: var(--card);
-    color: #b9b9c8;
-    font-size: 14px;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    max-width: 680px;
+    margin-bottom: 32px;
+    padding: 12px 12px 12px 16px;
+    background: var(--raised);
   }
 
-  .body {
+  .message p {
     flex: 1;
-    overflow-y: auto;
-    margin-top: 28px;
-    padding-right: 8px;
-  }
-
-  h2 {
-    margin: 0 0 14px;
-    font-size: 16px;
-    font-weight: 500;
-  }
-
-  .line {
     margin: 4px 0;
     font-size: 14px;
+    line-height: 1.5;
+    color: var(--soft);
     white-space: pre-wrap;
   }
 
-  .dim {
+  .close {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
     color: var(--dim);
-    font-size: 14px;
   }
 
-  .small {
-    margin: 6px 0 0;
-    font-size: 12px;
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 680px;
   }
 
-  .change {
-    margin-bottom: 26px;
+  .form textarea {
+    resize: vertical;
   }
 
-  .subject {
-    margin: 0 0 6px;
-    font-size: 15px;
+  .row :global(.btn.big) {
+    margin-top: 8px;
+  }
+
+  .detail {
+    max-width: 680px;
+  }
+
+  h1 {
+    margin: 0 0 20px;
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -0.4px;
+    line-height: 1.2;
+  }
+
+  h1.done {
+    color: var(--dim);
+  }
+
+  .line {
+    margin: 0 0 8px;
+    font-size: 16px;
+    line-height: 1.65;
+    color: var(--soft);
+    white-space: pre-wrap;
   }
 
   .comments {
-    margin-top: 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    margin-top: 32px;
+    padding-top: 24px;
+    border-top: 1px solid var(--line);
   }
 
   .comment {
     display: flex;
     align-items: flex-start;
-    gap: 10px;
-    margin: 0 0 18px;
-    font-size: 14px;
+    gap: 12px;
+    font-size: 15px;
     line-height: 1.5;
   }
 
+  .comment b {
+    font-weight: 600;
+  }
+
   .comment p {
-    margin: 0;
+    margin: 2px 0 0;
+    color: var(--soft);
   }
 
   .reply {
     display: flex;
-    gap: 8px;
+    gap: 2px;
   }
 
   .reply input {
     flex: 1;
+    min-width: 0;
   }
 
-  .reply button {
-    padding: 0 16px;
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+  .reply :global(.btn) {
+    height: 44px;
+  }
+
+  .home {
+    display: flex;
+    flex-direction: column;
+    max-width: 680px;
+  }
+
+  .ready {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 24px;
+    padding: 20px 24px;
+    text-align: left;
+    background: var(--raised);
+    box-shadow: inset 3px 0 0 var(--mint);
+  }
+
+  .ready:hover {
+    background: var(--raised-hi);
+  }
+
+  .ready-title {
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .ready-branch {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .change {
+    padding: 16px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .head {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .subject {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .when {
+    flex: none;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  .body {
+    margin: 4px 0 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--muted);
   }
 </style>

@@ -108,6 +108,11 @@ func ConfigureCredentials(forgeURL, username, token string) error {
 	if u.Host == "" {
 		return fmt.Errorf("invalid forge URL %q", forgeURL)
 	}
+	// git credential reads one key=value per line: a line break in either
+	// would let it smuggle in other keys (another host, say)
+	if strings.ContainsAny(username, "\r\n") || strings.ContainsAny(token, "\r\n") {
+		return fmt.Errorf("the forge user or token contains a line break")
+	}
 
 	if out, _ := GitOut("", "config", "--global", "credential.helper"); out == "" {
 		helper := "store"
@@ -219,7 +224,8 @@ func stripTrailers(body string) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// FetchQuiet is Fetch without a terminal attached, for the window.
+// FetchQuiet fetches origin (pruning deleted branches) without printing
+// anything, for the window.
 func FetchQuiet(dir string) error {
 	_, err := GitOut(dir, "fetch", "--prune", "--quiet")
 	return err
@@ -246,7 +252,7 @@ func SameHost(a, b string) bool {
 
 // SyncRepo points cfg.RepoURL at the open game's repository on the forge,
 // so the task board and submitting follow whichever game is open. A game
-// that is not on the forge gets "" and uses local tasks.
+// that is not on the forge gets "" and has no task board.
 func SyncRepo(cfg *config.Config) {
 	if cfg.Org == "" && cfg.RepoURL != "" {
 		// joined under the old one-game invite: the game's owner holds them all

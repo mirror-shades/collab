@@ -48,6 +48,14 @@
     }
   }
 
+  // Setup is reachable from the menu once you have joined
+  const canSetup = $derived(['projects', 'project', 'newgame'].includes(screen))
+
+  function openSetup() {
+    closeMenu()
+    screen = 'setup'
+  }
+
   function enterInvite(code) {
     inviteCode = code
     inviteError = ''
@@ -76,16 +84,16 @@
 
 {#if api()}
   <div class="settings">
-    <button class="gear" title="Settings" aria-label="Settings" onclick={() => (menu ? closeMenu() : (menu = true))}>
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="3" />
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    <button class="menu-btn" title="Menu" aria-label="Menu" aria-expanded={menu} onclick={() => (menu ? closeMenu() : (menu = true))}>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.8" />
       </svg>
     </button>
 
     {#if menu}
       <div class="menu">
         {#if !confirming}
+          {#if canSetup}<button class="item" onclick={openSetup}>Setup</button>{/if}
           <button class="item" onclick={() => (confirming = true)}>Reset app data...</button>
         {:else}
           <p>
@@ -115,15 +123,17 @@
     onDone={() => ((inviteCode = ''), (screen = 'projects'))}
   />
 {:else if screen === 'projects'}
-  <Projects onOpen={() => (screen = 'project')} onSetup={() => (screen = 'setup')} onNew={() => (screen = 'newgame')} />
+  <Projects onOpen={() => (screen = 'project')} onNew={() => (screen = 'newgame')} />
 {:else if screen === 'newgame'}
   <NewGame onCreated={() => (screen = 'project')} onCancel={() => (screen = 'projects')} />
 {:else if screen === 'project'}
-  <Project onBack={() => (screen = 'projects')} onSetup={() => (screen = 'setup')} />
+  <Project onBack={() => (screen = 'projects')} />
 {/if}
 {/key}
 
 <style>
+  /* Tide: one dark blue-green ground, flat panels a shade lighter or darker,
+     off-white text, and one teal for the main action on each screen. */
   :global(*) {
     box-sizing: border-box;
   }
@@ -132,24 +142,48 @@
     margin: 0;
     background: var(--bg);
     color: var(--text);
-    font-family: 'Segoe UI', system-ui, sans-serif;
+    font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+    font-size: 15px;
+    -webkit-font-smoothing: antialiased;
     color-scheme: dark;
-    --bg: #141418;
-    --panel: #1b1b22;
-    --card: #202029;
-    --line: #30303c;
-    --line-hi: #4a4a5a;
-    --text: #e8e8ee;
-    --dim: #8b8b98;
-    --accent: #2b5cff;
-    --pick: #3a3424;
-    --pick-line: #d9b95c;
+    --bg: #0f2b2a;
+    --sunk: #0c2221;
+    --raised: #223c3b;
+    --raised-hi: #314948;
+    --line: #27403f;
+    --text: #f3f8f6;
+    --soft: #dce8e4;
+    --muted: #c3d6d0;
+    --dim: #a9c4bd;
+    --primary: #23725f;
+    --primary-hi: #2a806b;
+    --mint: #9fe3cf;
+    --warn: #f2be9a;
+    --warn-line: #e8a87c;
+    --mono: 'Cascadia Mono', Consolas, monospace;
+    /* older names some components still use */
+    --card: var(--raised);
+    --panel: var(--raised);
   }
 
   :global(button) {
     font: inherit;
     color: inherit;
     cursor: pointer;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  :global(button:disabled) {
+    cursor: default;
+    opacity: 0.55;
+  }
+
+  :global(button:focus-visible),
+  :global(a:focus-visible) {
+    outline: 2px solid var(--mint);
+    outline-offset: 2px;
   }
 
   :global(input),
@@ -157,97 +191,130 @@
   :global(textarea) {
     font: inherit;
     color: var(--text);
-    background: var(--card);
+    background: var(--sunk);
     border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 10px 12px;
+    border-radius: 0;
+    padding: 0 14px;
+    height: 44px;
+  }
+
+  :global(textarea) {
+    height: auto;
+    padding: 12px 14px;
+    line-height: 1.5;
+  }
+
+  :global(input::placeholder),
+  :global(textarea::placeholder) {
+    color: var(--dim);
   }
 
   :global(input:focus),
   :global(select:focus),
   :global(textarea:focus) {
     outline: none;
-    border-color: var(--line-hi);
+    border-color: var(--dim);
   }
 
+  /* shared buttons: .btn is a quiet panel, .btn.primary the one main action */
+  :global(.btn) {
+    height: 40px;
+    padding: 0 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: var(--raised);
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  :global(.btn:hover:not(:disabled)) {
+    background: var(--raised-hi);
+  }
+
+  :global(.btn.primary) {
+    background: var(--primary);
+  }
+
+  :global(.btn.primary:hover:not(:disabled)) {
+    background: var(--primary-hi);
+  }
+
+  :global(.error) {
+    color: var(--warn);
+    font-size: 14px;
+  }
+
+  /* sits in the right end of each screen's 64px top bar */
   .settings {
     position: fixed;
-    top: 10px;
-    right: 10px;
+    top: 12px;
+    right: 16px;
     z-index: 100;
   }
 
-  .gear {
+  .menu-btn {
     display: grid;
     place-items: center;
-    width: 32px;
-    height: 32px;
+    width: 40px;
+    height: 40px;
     margin-left: auto;
-    background: none;
-    border: 1px solid transparent;
-    border-radius: 8px;
     color: var(--dim);
   }
 
-  .gear:hover {
+  .menu-btn:hover,
+  .menu-btn[aria-expanded='true'] {
     color: var(--text);
-    border-color: var(--line);
-    background: var(--card);
+    background: var(--raised);
   }
 
   .menu {
     position: absolute;
-    top: 38px;
+    top: 44px;
     right: 0;
     width: 280px;
-    padding: 6px;
-    background: var(--panel);
-    border: 1px solid var(--line-hi);
-    border-radius: 10px;
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+    padding: 4px;
+    background: var(--raised);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
   }
 
   .menu p {
-    margin: 6px 8px 10px;
+    margin: 8px 10px 12px;
     font-size: 13px;
-    line-height: 1.4;
-    color: var(--dim);
+    line-height: 1.5;
+    color: var(--muted);
   }
 
   .item {
     width: 100%;
-    padding: 8px 10px;
+    height: 40px;
+    padding: 0 12px;
     text-align: left;
-    background: none;
-    border: none;
-    border-radius: 6px;
+    font-size: 14px;
   }
 
   .item:hover {
-    background: var(--card);
+    background: var(--raised-hi);
   }
 
   .row {
     display: flex;
     justify-content: flex-end;
-    gap: 6px;
-    padding: 0 4px 4px;
+    gap: 4px;
+    padding: 0 6px 6px;
   }
 
   .row button {
-    padding: 6px 12px;
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 6px;
+    height: 36px;
+    padding: 0 14px;
+    background: var(--raised-hi);
+    font-size: 14px;
   }
 
   .row .danger {
-    background: #8a2330;
-    border-color: #a8303f;
-  }
-
-  .menu .error {
-    color: #ff8a8a;
+    background: #8a3a2e;
   }
 
   .center {

@@ -23,7 +23,7 @@
     display: inline-block;
     flex: none;
     vertical-align: middle;
-    border-radius: 4px;
+    border-radius: 0;
     background: var(--card);
   }
 

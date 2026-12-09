@@ -47,8 +47,8 @@ func runTaskCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		return fail("no task: the assistant was opened without one (COLLAB_TASK is empty)")
 	}
 
-	app := &App{}
-	cfg := app.config()
+	cfg := (&App{}).snapshot()
+	name := personName(cfg)
 	readStdin := func() (string, error) {
 		b, err := io.ReadAll(io.LimitReader(stdin, maxComment+1))
 		return strings.TrimSpace(string(b)), err
@@ -78,12 +78,12 @@ func runTaskCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		if id != "" {
 			details = strings.TrimSpace(details + "\n\nRaised while working on task #" + id + ".")
 		}
-		t, err := tasks.Create(cfg, title, app.name()+"'s assistant")
+		t, err := tasks.Create(cfg, title, name+"'s assistant")
 		if err != nil {
 			return fail("could not add the task: %v", err)
 		}
 		if details != "" {
-			if err := tasks.AddComment(cfg, t.ID, app.name(), commentPrefix+details); err != nil {
+			if err := tasks.AddComment(cfg, t.ID, commentPrefix+details); err != nil {
 				return fail("added task #%s, but could not post its details: %v", t.ID, err)
 			}
 		}
@@ -91,13 +91,9 @@ func runTaskCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		return 0
 
 	case "show":
-		list, err := tasks.Load(cfg)
+		t, err := tasks.GetWithComments(cfg, id)
 		if err != nil {
-			return fail("could not load the task board: %v", err)
-		}
-		t := tasks.Find(list, id)
-		if t == nil {
-			return fail("task #%s is not on the board", id)
+			return fail("could not read task #%s: %v", id, err)
 		}
 		if cfg.GameDir != "" {
 			_ = tasks.WriteBrief(cfg.GameDir, t) // keep .collab/task.md current too
@@ -123,7 +119,7 @@ func runTaskCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		if len(text) > maxComment {
 			return fail("the comment is too long (over %d characters); keep it short", maxComment)
 		}
-		if err := tasks.AddComment(cfg, id, app.name(), commentPrefix+text); err != nil {
+		if err := tasks.AddComment(cfg, id, commentPrefix+text); err != nil {
 			return fail("could not post the comment: %v", err)
 		}
 		fmt.Fprintf(stdout, "Posted to task #%s.\n", id)

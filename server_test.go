@@ -79,7 +79,7 @@ func TestJoinServerListsEveryGame(t *testing.T) {
 	if err := app.OpenProject(pong); err != nil {
 		t.Fatal(err)
 	}
-	if got := app.config().RepoURL; got != forgeURL+"/studio/pong.git" {
+	if got := app.snapshot().RepoURL; got != forgeURL+"/studio/pong.git" {
 		t.Errorf("repo = %q", got)
 	}
 }

@@ -1,22 +1,22 @@
-// Package tasks is the task board.
-//
-// When a forge is configured, the board is the game repo's issue tracker.
-// Otherwise tasks live in a local JSON file.
+// Package tasks is the task board: the open game's issue tracker on the
+// studio server. A game that is not on the server has no board.
 package tasks
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"collab/internal/config"
 	"collab/internal/forge"
 )
+
+// ErrNoBoard is returned by changes to the board of a game that is not on
+// the studio server.
+var ErrNoBoard = errors.New("this game is not on the studio server")
 
 // Task is one item on the board.
 type Task struct {
@@ -24,16 +24,15 @@ type Task struct {
 	Title     string `json:"title"`
 	Status    string `json:"status"`
 	ClaimedBy string `json:"claimed_by"` // login, for matching "mine"
-	// who claimed it, for showing: display name and picture
-	ClaimedName   string    `json:"claimed_name,omitempty"`
-	ClaimedAvatar string    `json:"claimed_avatar,omitempty"`
-	Notes         string    `json:"notes"`
-	Comments      []Comment `json:"comments,omitempty"`
+	// who claimed it, for showing: several accounts can share a name
+	ClaimedName string    `json:"claimed_name,omitempty"`
+	Notes       string    `json:"notes"`
+	Comments    []Comment `json:"comments,omitempty"`
 }
 
 // Comment is one message in a task's discussion.
 type Comment struct {
-	By     string `json:"by"` // login, or a name for tasks kept locally
+	By     string `json:"by"` // login
 	Name   string `json:"name,omitempty"`
 	Avatar string `json:"avatar,omitempty"`
 	Text   string `json:"text"`
@@ -46,217 +45,50 @@ func Done(t Task) bool {
 		strings.Contains(s, "closed") || strings.Contains(s, "✓")
 }
 
-// Load returns all tasks.
-func Load(cfg *config.Config) ([]Task, error) {
-	if c := forgeClient(cfg); c != nil {
-		return loadIssues(cfg, c)
-	}
-	return loadLocal()
+// board is the issue tracker of the open game's repository.
+type board struct {
+	c           *forge.Client
+	owner, repo string
 }
 
-// Create adds a new task.
-func Create(cfg *config.Config, title, author string) (Task, error) {
-	if c := forgeClient(cfg); c != nil {
-		owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
-		if err != nil {
-			return Task{}, err
-		}
-		body := ""
-		if author != "" {
-			body = "Reported by " + author
-		}
-		issue, err := c.CreateIssue(owner, repo, title, body)
-		if err != nil {
-			return Task{}, err
-		}
-		return Task{ID: strconv.Itoa(issue.Number), Title: issue.Title, Status: issue.State}, nil
-	}
-
-	t := Task{ID: newID(), Title: title, Status: "open"}
-	all, err := loadLocal()
-	if err != nil {
-		return t, err
-	}
-	all = append(all, t)
-	return t, saveLocal(all)
-}
-
-// Claim marks a task as taken by someone.
-func Claim(cfg *config.Config, id, by string) error {
-	if c := forgeClient(cfg); c != nil {
-		owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
-		if err != nil {
-			return err
-		}
-		n, err := strconv.Atoi(id)
-		if err != nil {
-			return fmt.Errorf("bad task id %q", id)
-		}
-		login, err := forgeLogin(cfg, c)
-		if err != nil {
-			return err
-		}
-		issue, err := c.GetIssue(owner, repo, n)
-		if err != nil {
-			return err
-		}
-		for _, a := range issue.Assignees {
-			if a.Login != login {
-				return fmt.Errorf("already claimed by %s", a.Login)
-			}
-		}
-		_, err = c.EditIssue(owner, repo, n, map[string]any{"assignees": []string{login}})
-		return err
-	}
-
-	all, err := loadLocal()
-	if err != nil {
-		return err
-	}
-	found := false
-	for i := range all {
-		if all[i].ID != id {
-			continue
-		}
-		found = true
-		if all[i].ClaimedBy != "" && all[i].ClaimedBy != by {
-			return fmt.Errorf("already claimed by %s", all[i].ClaimedBy)
-		}
-		all[i].ClaimedBy = by
-		if all[i].Status == "" || all[i].Status == "open" {
-			all[i].Status = "in progress"
-		}
-	}
-	if !found {
-		return fmt.Errorf("task %s not found", id)
-	}
-	return saveLocal(all)
-}
-
-// Complete marks a task done and appends notes.
-func Complete(cfg *config.Config, id, notes string) error {
-	if c := forgeClient(cfg); c != nil {
-		owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
-		if err != nil {
-			return err
-		}
-		n, err := strconv.Atoi(id)
-		if err != nil {
-			return fmt.Errorf("bad task id %q", id)
-		}
-		if notes != "" {
-			if err := c.CommentIssue(owner, repo, n, notes); err != nil {
-				return err
-			}
-		}
-		_, err = c.EditIssue(owner, repo, n, map[string]any{"state": "closed"})
-		return err
-	}
-
-	all, err := loadLocal()
-	if err != nil {
-		return err
-	}
-	found := false
-	for i := range all {
-		if all[i].ID != id {
-			continue
-		}
-		found = true
-		all[i].Status = "done"
-		if notes != "" {
-			if all[i].Notes != "" {
-				all[i].Notes += "\n"
-			}
-			all[i].Notes += strings.TrimSpace(notes)
-		}
-	}
-	if !found {
-		return fmt.Errorf("task %s not found", id)
-	}
-	return saveLocal(all)
-}
-
-// AddComment appends a message to a task's discussion.
-func AddComment(cfg *config.Config, id, by, text string) error {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return fmt.Errorf("write something first")
-	}
-
-	if c := forgeClient(cfg); c != nil {
-		owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
-		if err != nil {
-			return err
-		}
-		n, err := strconv.Atoi(id)
-		if err != nil {
-			return fmt.Errorf("bad task id %q", id)
-		}
-		// The comment is posted as the person's own forge account, which is
-		// what the board shows as its author, so the text needs no name.
-		return c.CommentIssue(owner, repo, n, text)
-	}
-
-	all, err := loadLocal()
-	if err != nil {
-		return err
-	}
-	for i := range all {
-		if all[i].ID == id {
-			all[i].Comments = append(all[i].Comments, Comment{By: by, Text: text})
-			return saveLocal(all)
-		}
-	}
-	return fmt.Errorf("task %s not found", id)
-}
-
-// parseComments reads a sheet cell with one "Name: message" per line.
-func parseComments(cell string) []Comment {
-	var out []Comment
-	for _, line := range strings.Split(cell, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		by, text, ok := strings.Cut(line, ":")
-		if !ok || strings.TrimSpace(by) == "" || len(by) > 30 {
-			out = append(out, Comment{Text: line})
-			continue
-		}
-		out = append(out, Comment{By: strings.TrimSpace(by), Text: strings.TrimSpace(text)})
-	}
-	return out
-}
-
-func forgeClient(cfg *config.Config) *forge.Client {
+// open returns the open game's board, or ErrNoBoard.
+func open(cfg *config.Config) (*board, error) {
 	if cfg.ForgeURL == "" || cfg.RepoURL == "" || cfg.Token == "" {
-		return nil
+		return nil, ErrNoBoard
 	}
-	return forge.New(cfg.ForgeURL, cfg.Token)
-}
-
-func forgeLogin(cfg *config.Config, c *forge.Client) (string, error) {
-	if cfg.ForgeUser != "" {
-		return cfg.ForgeUser, nil
-	}
-	u, err := c.CurrentUser()
-	if err != nil {
-		return "", err
-	}
-	return u.Login, nil
-}
-
-func loadIssues(cfg *config.Config, c *forge.Client) ([]Task, error) {
 	owner, repo, err := forge.SplitRepoURL(cfg.RepoURL)
 	if err != nil {
 		return nil, err
 	}
-	issues, err := c.ListIssues(owner, repo)
+	return &board{c: forge.New(cfg.ForgeURL, cfg.Token), owner: owner, repo: repo}, nil
+}
+
+// openIssue returns the board and the issue number of task id.
+func openIssue(cfg *config.Config, id string) (*board, int, error) {
+	b, err := open(cfg)
+	if err != nil {
+		return nil, 0, err
+	}
+	n, err := strconv.Atoi(id)
+	if err != nil {
+		return nil, 0, fmt.Errorf("bad task id %q", id)
+	}
+	return b, n, nil
+}
+
+// Load returns all tasks; none for a game that is not on the server.
+func Load(cfg *config.Config) ([]Task, error) {
+	b, err := open(cfg)
+	if errors.Is(err, ErrNoBoard) {
+		return []Task{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-
+	issues, err := b.c.ListIssues(b.owner, b.repo)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Task, 0, len(issues))
 	for _, i := range issues {
 		// Forgejo sends "pull_request": null for plain issues, so only a
@@ -264,35 +96,12 @@ func loadIssues(cfg *config.Config, c *forge.Client) ([]Task, error) {
 		if i.PullRequest != nil {
 			continue
 		}
-		t := Task{
-			ID:     strconv.Itoa(i.Number),
-			Title:  i.Title,
-			Status: i.State,
-			Notes:  i.Body,
-		}
-		if len(i.Assignees) > 0 {
-			a := i.Assignees[0]
-			t.ClaimedBy, t.ClaimedName, t.ClaimedAvatar = a.Login, a.Name(), a.AvatarURL
-		}
-		out = append(out, t)
+		out = append(out, fromIssue(i))
 	}
 
 	// Comments come in one repo-wide listing rather than one call per issue.
 	// They are extra: if they cannot be read, the board still loads.
-	if comments, err := c.ListRepoComments(owner, repo, 10); err == nil {
-		byIssue := map[string][]Comment{}
-		for _, cm := range comments {
-			n := cm.Issue()
-			if n == 0 {
-				continue
-			}
-			c := Comment{Text: strings.TrimSpace(cm.Body)}
-			if cm.User != nil {
-				c.By, c.Name, c.Avatar = cm.User.Login, cm.User.Name(), cm.User.AvatarURL
-			}
-			id := strconv.Itoa(n)
-			byIssue[id] = append(byIssue[id], c)
-		}
+	if byIssue, err := b.comments(); err == nil {
 		for k := range out {
 			out[k].Comments = byIssue[out[k].ID]
 		}
@@ -300,12 +109,120 @@ func loadIssues(cfg *config.Config, c *forge.Client) ([]Task, error) {
 	return out, nil
 }
 
+// Get returns one task, without its discussion: a single request.
+func Get(cfg *config.Config, id string) (*Task, error) {
+	b, n, err := openIssue(cfg, id)
+	if err != nil {
+		return nil, err
+	}
+	return b.get(n)
+}
+
+// GetWithComments returns one task with its discussion. As on the board,
+// the discussion is extra: the task comes back even if it cannot be read.
+func GetWithComments(cfg *config.Config, id string) (*Task, error) {
+	b, n, err := openIssue(cfg, id)
+	if err != nil {
+		return nil, err
+	}
+	t, err := b.get(n)
+	if err != nil {
+		return nil, err
+	}
+	if byIssue, err := b.comments(); err == nil {
+		t.Comments = byIssue[t.ID]
+	}
+	return t, nil
+}
+
+func (b *board) get(n int) (*Task, error) {
+	issue, err := b.c.GetIssue(b.owner, b.repo, n)
+	if err != nil {
+		return nil, err
+	}
+	if issue.PullRequest != nil {
+		return nil, fmt.Errorf("task #%d is not on the board", n)
+	}
+	t := fromIssue(*issue)
+	return &t, nil
+}
+
+// Create adds a new task.
+func Create(cfg *config.Config, title, author string) (Task, error) {
+	b, err := open(cfg)
+	if err != nil {
+		return Task{}, err
+	}
+	body := ""
+	if author != "" {
+		body = "Reported by " + author
+	}
+	issue, err := b.c.CreateIssue(b.owner, b.repo, title, body)
+	if err != nil {
+		return Task{}, err
+	}
+	return Task{ID: strconv.Itoa(issue.Number), Title: issue.Title, Status: issue.State}, nil
+}
+
+// Claim assigns a task to this person's forge account.
+func Claim(cfg *config.Config, id string) error {
+	b, n, err := openIssue(cfg, id)
+	if err != nil {
+		return err
+	}
+	login, err := b.login(cfg)
+	if err != nil {
+		return err
+	}
+	issue, err := b.c.GetIssue(b.owner, b.repo, n)
+	if err != nil {
+		return err
+	}
+	for _, a := range issue.Assignees {
+		if a.Login != login {
+			return fmt.Errorf("already claimed by %s", a.Login)
+		}
+	}
+	_, err = b.c.EditIssue(b.owner, b.repo, n, map[string]any{"assignees": []string{login}})
+	return err
+}
+
+// Complete closes a task, posting notes to its discussion first.
+func Complete(cfg *config.Config, id, notes string) error {
+	b, n, err := openIssue(cfg, id)
+	if err != nil {
+		return err
+	}
+	if notes != "" {
+		if err := b.c.CommentIssue(b.owner, b.repo, n, notes); err != nil {
+			return err
+		}
+	}
+	_, err = b.c.EditIssue(b.owner, b.repo, n, map[string]any{"state": "closed"})
+	return err
+}
+
+// AddComment appends a message to a task's discussion. It is posted as the
+// person's own forge account, which is what the board shows as its author,
+// so the text needs no name.
+func AddComment(cfg *config.Config, id, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return fmt.Errorf("write something first")
+	}
+	b, n, err := openIssue(cfg, id)
+	if err != nil {
+		return err
+	}
+	return b.c.CommentIssue(b.owner, b.repo, n, text)
+}
+
 // Me is the name the board uses for this person: their forge login when the
-// board is the forge's issue tracker (that is what tasks are assigned to),
-// else the name from setup.
+// game is on the server (that is what tasks are assigned to), else the name
+// from setup.
 func Me(cfg *config.Config) string {
-	if c := forgeClient(cfg); c != nil {
-		if login, err := forgeLogin(cfg, c); err == nil {
+	if b, err := open(cfg); err == nil {
+		if login, err := b.login(cfg); err == nil {
 			cfg.ForgeUser = login // remember it for this run
 			return login
 		}
@@ -313,50 +230,51 @@ func Me(cfg *config.Config) string {
 	return cfg.Name
 }
 
-func newID() string {
-	return fmt.Sprintf("t%d", time.Now().UnixNano()) // two tasks in one second must differ
-}
-
-func localPath() (string, error) {
-	d, err := config.Dir()
+func (b *board) login(cfg *config.Config) (string, error) {
+	if cfg.ForgeUser != "" {
+		return cfg.ForgeUser, nil
+	}
+	u, err := b.c.CurrentUser()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(d, "tasks.json"), nil
+	return u.Login, nil
 }
 
-func loadLocal() ([]Task, error) {
-	p, err := localPath()
+// comments reads the repo's recent comments, grouped by task id.
+func (b *board) comments() (map[string][]Comment, error) {
+	list, err := b.c.ListRepoComments(b.owner, b.repo, 10)
 	if err != nil {
 		return nil, err
 	}
-	b, err := os.ReadFile(p)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	byIssue := map[string][]Comment{}
+	for _, cm := range list {
+		n := cm.Issue()
+		if n == 0 {
+			continue
+		}
+		c := Comment{Text: strings.TrimSpace(cm.Body)}
+		if cm.User != nil {
+			c.By, c.Name, c.Avatar = cm.User.Login, cm.User.Name(), cm.User.AvatarURL
+		}
+		id := strconv.Itoa(n)
+		byIssue[id] = append(byIssue[id], c)
 	}
-	if err != nil {
-		return nil, err
-	}
-	var out []Task
-	if err := json.Unmarshal(b, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return byIssue, nil
 }
 
-func saveLocal(all []Task) error {
-	p, err := localPath()
-	if err != nil {
-		return err
+func fromIssue(i forge.Issue) Task {
+	t := Task{
+		ID:     strconv.Itoa(i.Number),
+		Title:  i.Title,
+		Status: i.State,
+		Notes:  i.Body,
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
+	if len(i.Assignees) > 0 {
+		a := i.Assignees[0]
+		t.ClaimedBy, t.ClaimedName = a.Login, a.Name()
 	}
-	b, err := json.MarshalIndent(all, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(p, b, 0o644)
+	return t
 }
 
 // WriteBrief writes .collab/task.md in the game folder: the task the
@@ -394,16 +312,6 @@ func Brief(t *Task) string {
 		}
 	}
 	return b.String()
-}
-
-// Find returns the task with the given id, or nil.
-func Find(list []Task, id string) *Task {
-	for i := range list {
-		if list[i].ID == id {
-			return &list[i]
-		}
-	}
-	return nil
 }
 
 // who names a person for the brief: "Logan (logan-2)" when the display

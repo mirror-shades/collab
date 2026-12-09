@@ -49,3 +49,19 @@ func TestSyncRepoMigratesOldJoin(t *testing.T) {
 		t.Fatalf("no game open, but repo = %q", cfg.RepoURL)
 	}
 }
+
+// The refusal comes before git runs, so this never touches a credential
+// store.
+func TestConfigureCredentialsRejectsLineBreaks(t *testing.T) {
+	cases := [][2]string{
+		{"sam", "tok\nhost=evil.example.com"},
+		{"sam", "tok\r"},
+		{"sam\npassword=x", "tok"},
+		{"sam\r\n", "tok"},
+	}
+	for _, c := range cases {
+		if err := ConfigureCredentials("https://git.example.com", c[0], c[1]); err == nil {
+			t.Errorf("user %q, token %q accepted", c[0], c[1])
+		}
+	}
+}

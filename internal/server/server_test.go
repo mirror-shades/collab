@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -298,5 +299,141 @@ func TestInviteExpiry(t *testing.T) {
 	}
 	if _, err := invites.Take(inv.Code); !errors.Is(err, ErrInvalidInvite) {
 		t.Fatalf("expired invite = %v, want ErrInvalidInvite", err)
+	}
+}
+
+// A join takes an invite, the CLI makes another while the join is still
+// running, then the join fails and releases its invite: the new one must
+// survive.
+func TestReleaseKeepsInviteCreatedMeanwhile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invites.json")
+
+	running, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := running.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := running.Take(first.Code); err != nil {
+		t.Fatal(err)
+	}
+
+	// the CLI, a separate process, creates an invite mid-join
+	cli, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := cli.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the join fails
+	running.Release(first.Code)
+
+	check, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := check.Take(second.Code); err != nil {
+		t.Fatalf("invite created during the join was lost: %v", err)
+	}
+	if _, err := check.Take(first.Code); err != nil {
+		t.Fatalf("released invite not usable again: %v", err)
+	}
+}
+
+// Two processes creating invites must not overwrite each other's.
+func TestCreateKeepsOtherProcessInvites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invites.json")
+
+	a, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invA, err := a.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invB, err := b.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check, err := OpenInvites(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{invA.Code, invB.Code} {
+		if _, err := check.Take(code); err != nil {
+			t.Fatalf("invite %s lost: %v", code, err)
+		}
+	}
+}
+
+func TestLimiterDropsExpiredKeys(t *testing.T) {
+	l := NewLimiter(5, 20*time.Millisecond)
+	for i := 0; i < 50; i++ {
+		l.Allow(fmt.Sprintf("10.0.0.%d", i))
+	}
+	time.Sleep(50 * time.Millisecond)
+	if !l.Allow("10.0.1.1") {
+		t.Fatal("fresh key refused")
+	}
+	l.mu.Lock()
+	n := len(l.hits)
+	l.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("limiter still holds %d keys, want 1", n)
+	}
+}
+
+func postCheck(t *testing.T, h http.Handler, body string) int {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/check", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+// Checking an invite says whether it would work, and doesn't use it up.
+func TestCheckInvite(t *testing.T) {
+	s, invites, _ := newTestServer(t, nil)
+	inv, err := invites.Create(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	for i := 0; i < 2; i++ {
+		if code := postCheck(t, h, `{"invite":"`+inv.Code+`"}`); code != http.StatusOK {
+			t.Fatalf("check %d: status = %d", i, code)
+		}
+	}
+	if code := postCheck(t, h, `{"invite":"nope"}`); code != http.StatusForbidden {
+		t.Fatalf("unknown code: status = %d", code)
+	}
+	if code := postCheck(t, h, `{}`); code != http.StatusBadRequest {
+		t.Fatalf("no code: status = %d", code)
+	}
+
+	if rec := postJoin(t, h, `{"invite":"`+inv.Code+`","name":"Sam"}`); rec.Code != http.StatusOK {
+		t.Fatalf("join after checks: status = %d, body %s", rec.Code, rec.Body)
+	}
+	if code := postCheck(t, h, `{"invite":"`+inv.Code+`"}`); code != http.StatusForbidden {
+		t.Fatalf("used code: status = %d", code)
+	}
+
+	expired, err := invites.Create(-time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := postCheck(t, h, `{"invite":"`+expired.Code+`"}`); code != http.StatusForbidden {
+		t.Fatalf("expired code: status = %d", code)
 	}
 }

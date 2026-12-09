@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -23,21 +24,26 @@ import (
 )
 
 // App is the window's backend, bound to the frontend as window.go.main.App.
+//
+// Wails calls each bound method on its own goroutine, and the window calls
+// several at once, so the shared config is only touched under mu: work that
+// reads it (often over the network) takes a copy with snapshot, and changes
+// go through change, which also saves it. Never hold mu across a forge call:
+// a forge call can end up in refreshToken, which takes mu itself.
 type App struct {
 	ctx context.Context
-	cfg *config.Config
 
-	refreshMu sync.Mutex
+	mu  sync.Mutex
+	cfg *config.Config // nil until first used; guarded by mu
+
+	refreshMu sync.Mutex // one token refresh at a time; taken before mu
 }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	// pick up programs installed into folders that are not on PATH yet
 	os.Setenv("PATH", game.PathWithExtras())
-	if cfg, err := config.Load(); err == nil {
-		game.SyncRepo(cfg)
-		a.cfg = cfg
-	}
+	a.snapshot() // load the config now rather than on the first call
 	forge.Refresh = a.refreshToken
 }
 
@@ -48,7 +54,7 @@ func (a *App) refreshToken(old string) (string, error) {
 	a.refreshMu.Lock()
 	defer a.refreshMu.Unlock()
 
-	cfg := a.config()
+	cfg := a.snapshot()
 	if cfg.Token != "" && cfg.Token != old {
 		return cfg.Token, nil // another request already refreshed it
 	}
@@ -62,18 +68,22 @@ func (a *App) refreshToken(old string) (string, error) {
 	if err := game.ConfigureCredentials(resp.ForgeURL, resp.User, resp.Token); err != nil {
 		return "", fmt.Errorf("could not store git credentials: %v", err)
 	}
-	cfg.Token = resp.Token
-	cfg.ForgeURL = resp.ForgeURL
-	if resp.Org != "" {
-		cfg.Org = resp.Org
-	}
-	if err := cfg.Save(); err != nil {
+	err = a.change(func(cfg *config.Config) {
+		cfg.Token = resp.Token
+		cfg.ForgeURL = resp.ForgeURL
+		if resp.Org != "" {
+			cfg.Org = resp.Org
+		}
+	})
+	if err != nil {
 		return "", err
 	}
 	return resp.Token, nil
 }
 
-func (a *App) config() *config.Config {
+// loaded is the shared config, read from disk on first use. a.mu must be
+// held.
+func (a *App) loaded() *config.Config {
 	if a.cfg == nil {
 		if cfg, err := config.Load(); err == nil {
 			game.SyncRepo(cfg)
@@ -86,10 +96,29 @@ func (a *App) config() *config.Config {
 	return a.cfg
 }
 
-// name is who the person is on the task board.
-func (a *App) name() string {
-	if n := a.config().Name; n != "" {
-		return n
+// snapshot returns a copy of the config, safe to read and pass around
+// without the lock. Changes to it are not kept: use change for those.
+func (a *App) snapshot() *config.Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := *a.loaded() // only strings: a full copy
+	return &c
+}
+
+// change applies fn to the shared config and saves it. fn must not call
+// back into the App.
+func (a *App) change(fn func(cfg *config.Config)) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cfg := a.loaded()
+	fn(cfg)
+	return cfg.Save()
+}
+
+// personName is who the person is on the task board.
+func personName(cfg *config.Config) string {
+	if cfg.Name != "" {
+		return cfg.Name
 	}
 	if u, err := user.Current(); err == nil {
 		n := u.Username
@@ -111,13 +140,13 @@ type Setup struct {
 	Configured bool        `json:"configured"`
 	Joined     bool        `json:"joined"` // has an account on the studio server
 	Server     string      `json:"server"` // its host
-	User       string      `json:"user"`   // the account there
+	Name       string      `json:"name"`   // the person's name
 	Invite     string      `json:"invite"` // a code entered but not yet redeemed
 }
 
 // GetSetup returns the current choices, with defaults filled in.
 func (a *App) GetSetup() Setup {
-	cfg := a.config()
+	cfg := a.snapshot()
 	_, known := game.ToolByID(cfg.Harness)
 	s := Setup{
 		Tools:      game.Tools(),
@@ -125,7 +154,7 @@ func (a *App) GetSetup() Setup {
 		DevDir:     cfg.DevDir,
 		Configured: joined(cfg) && known && cfg.DevDir != "",
 		Joined:     joined(cfg),
-		User:       cfg.ForgeUser,
+		Name:       personName(cfg),
 		Invite:     cfg.Invite,
 	}
 	if u, err := url.Parse(cfg.ForgeURL); err == nil {
@@ -144,12 +173,39 @@ func (a *App) GetSetup() Setup {
 	return s
 }
 
+// CheckInvite asks the server whether an invite code would be accepted,
+// without using it up, so a mistyped code is caught on the code screen
+// rather than after setup. A server too old to say lets the code through:
+// joining still checks it.
+func (a *App) CheckInvite(invite string) error {
+	invite = strings.TrimSpace(invite)
+	if invite == "" {
+		return fmt.Errorf("type your invite code")
+	}
+	fallback := a.snapshot().ServerURL
+	if fallback == "" {
+		fallback = StudioServer
+	}
+	server, code, err := join.ParseInvite(invite, fallback)
+	if err != nil {
+		return err
+	}
+	err = join.Check(server, code)
+	switch {
+	case err == nil, errors.Is(err, join.ErrOldServer):
+		return nil
+	case strings.Contains(err.Error(), "invalid invite"):
+		return fmt.Errorf("that invite code isn't valid: it may be mistyped, used or expired")
+	case strings.Contains(err.Error(), "too many attempts"):
+		return fmt.Errorf("too many tries: wait a few minutes, then try again")
+	}
+	return fmt.Errorf("could not reach the server to check the code: %v", err)
+}
+
 // SaveInvite remembers an invite code until setup redeems it, so closing
 // the app between the code screen and Setup doesn't lose it. "" forgets it.
 func (a *App) SaveInvite(code string) error {
-	cfg := a.config()
-	cfg.Invite = strings.TrimSpace(code)
-	return cfg.Save()
+	return a.change(func(cfg *config.Config) { cfg.Invite = strings.TrimSpace(code) })
 }
 
 // ChooseFolder opens the system folder picker.
@@ -194,10 +250,10 @@ func (a *App) SaveSetup(harness, devDir string) error {
 	if !ok {
 		return fmt.Errorf("unknown assistant %q", harness)
 	}
-	cfg := a.config()
-	cfg.Harness = t.ID
-	cfg.DevDir = devDir
-	return cfg.Save()
+	return a.change(func(cfg *config.Config) {
+		cfg.Harness = t.ID
+		cfg.DevDir = devDir
+	})
 }
 
 // ---- projects ----
@@ -223,7 +279,7 @@ type Library struct {
 // one already downloaded (in the dev folder, or the last opened game).
 // Folders that are not studio games are left out.
 func (a *App) Projects() (Library, error) {
-	cfg := a.config()
+	cfg := a.snapshot()
 	lib := Library{Joined: joined(cfg), Games: []Project{}}
 	if u, err := url.Parse(cfg.ForgeURL); err == nil {
 		lib.Server = u.Host
@@ -347,16 +403,14 @@ func (a *App) OpenProject(dir string) error {
 	if !isProject(dir) {
 		return fmt.Errorf("%s is not a game folder", dir)
 	}
-	cfg := a.config()
 	// a studio game downloaded before the app set this, like pong
-	if r := game.RemoteURL(dir); r != "" && game.SameHost(r, cfg.ForgeURL) {
+	if r := game.RemoteURL(dir); r != "" && game.SameHost(r, a.snapshot().ForgeURL) {
 		if err := a.studioIdentity(dir); err != nil {
 			return err
 		}
 	}
-	cfg.GameDir = dir
-	game.SyncRepo(cfg)
-	return cfg.Save()
+	_, err := a.opened(dir, "")
+	return err
 }
 
 // ResetData forgets everything this computer knows about the app, as if
@@ -364,7 +418,7 @@ func (a *App) OpenProject(dir string) error {
 // the server login git keeps. It only touches this computer. Game folders
 // and the downloaded Godot stay.
 func (a *App) ResetData() error {
-	cfg := a.config()
+	cfg := a.snapshot()
 	if cfg.ForgeURL != "" {
 		if err := game.ForgetCredentials(cfg.ForgeURL, cfg.ForgeUser); err != nil {
 			return fmt.Errorf("could not forget the server login: %v", err)
@@ -375,6 +429,9 @@ func (a *App) ResetData() error {
 	if err != nil {
 		return err
 	}
+	// hold the lock so no other call saves the config back meanwhile
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -398,7 +455,7 @@ var StudioServer = "https://136-80-131-176.sslip.io"
 // JoinServer redeems an invite: it makes this person an account on the
 // studio server. Nothing else in the app works until they have one.
 func (a *App) JoinServer(invite, name string) error {
-	cfg := a.config()
+	cfg := a.snapshot()
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = cfg.Name
@@ -426,24 +483,26 @@ func (a *App) JoinServer(invite, name string) error {
 	if err := game.ConfigureCredentials(resp.ForgeURL, resp.User, resp.Token); err != nil {
 		return fmt.Errorf("could not store git credentials: %v", err)
 	}
-	cfg.Name = name
-	cfg.ServerURL = server
-	cfg.ForgeURL = resp.ForgeURL
-	cfg.Token = resp.Token
-	cfg.ForgeUser = resp.User
-	cfg.Invite = "" // redeemed
-	cfg.Org = resp.Org
-	if cfg.Org == "" && resp.RepoURL != "" {
+	org := resp.Org
+	if org == "" && resp.RepoURL != "" {
 		// an older server hands out one game: its owner is the org
-		cfg.Org, _, _ = forge.SplitRepoURL(resp.RepoURL)
+		org, _, _ = forge.SplitRepoURL(resp.RepoURL)
 	}
-	game.SyncRepo(cfg)
-	return cfg.Save()
+	return a.change(func(cfg *config.Config) {
+		cfg.Name = name
+		cfg.ServerURL = server
+		cfg.ForgeURL = resp.ForgeURL
+		cfg.Token = resp.Token
+		cfg.ForgeUser = resp.User
+		cfg.Invite = "" // redeemed
+		cfg.Org = org
+		game.SyncRepo(cfg)
+	})
 }
 
 // Download gets a game from the server into the dev folder and opens it.
 func (a *App) Download(cloneURL string) (Project, error) {
-	cfg := a.config()
+	cfg := a.snapshot()
 	if cfg.DevDir == "" {
 		return Project{}, fmt.Errorf("finish setup first")
 	}
@@ -463,12 +522,7 @@ func (a *App) Download(cloneURL string) (Project, error) {
 	if err := a.studioIdentity(dir); err != nil {
 		return Project{}, err
 	}
-	cfg.GameDir = dir
-	game.SyncRepo(cfg)
-	if err := cfg.Save(); err != nil {
-		return Project{}, err
-	}
-	return Project{Name: projectName(dir), Dir: dir, CloneURL: cloneURL}, nil
+	return a.opened(dir, cloneURL)
 }
 
 // ---- the open project ----
@@ -477,44 +531,34 @@ func (a *App) Download(cloneURL string) (Project, error) {
 type Status struct {
 	Game          string `json:"game"`
 	Dir           string `json:"dir"`
-	Branch        string `json:"branch"`
-	Head          string `json:"head"`
-	Assistant     string `json:"assistant"`
 	Me            string `json:"me"`      // the person's name
 	BoardMe       string `json:"boardMe"` // who tasks are claimed as (forge login when on the forge)
 	EngineMissing bool   `json:"engineMissing"`
-	TasksOpen     int    `json:"tasksOpen"`
-	CurrentTask   string `json:"currentTask"`
 }
 
 // Status returns the open project's snapshot.
 func (a *App) Status() Status {
-	cfg := a.config()
+	cfg := a.snapshot()
 	st := Status{
-		Dir:         cfg.GameDir,
-		Assistant:   game.ToolName(cfg),
-		Me:          a.name(),
-		CurrentTask: cfg.TaskID,
+		Dir: cfg.GameDir,
+		Me:  personName(cfg),
 	}
 	if st.BoardMe = tasks.Me(cfg); st.BoardMe == "" {
 		st.BoardMe = st.Me
 	}
+	if cfg.ForgeUser != "" {
+		// tasks.Me may have asked the forge: remember it for this run
+		a.mu.Lock()
+		if c := a.loaded(); c.ForgeUser == "" {
+			c.ForgeUser = cfg.ForgeUser
+		}
+		a.mu.Unlock()
+	}
 	if cfg.GameDir != "" {
 		st.Game = projectName(cfg.GameDir)
 	}
-	if game.IsRepo(cfg.GameDir) {
-		st.Branch = game.Branch(cfg.GameDir)
-		st.Head = game.Head(cfg.GameDir)
-	}
 	if _, err := game.FindGodot(cfg); err != nil {
 		st.EngineMissing = true
-	}
-	if list, err := tasks.Load(cfg); err == nil {
-		for _, t := range list {
-			if !tasks.Done(t) {
-				st.TasksOpen++
-			}
-		}
 	}
 	return st
 }
@@ -529,7 +573,7 @@ type Sync struct {
 
 // CheckSync fetches quietly and reports whether updates are waiting.
 func (a *App) CheckSync() Sync {
-	dir := a.config().GameDir
+	dir := a.snapshot().GameDir
 	s := Sync{Checked: time.Now().UnixMilli()}
 	if !game.IsRepo(dir) {
 		s.State = "local"
@@ -559,7 +603,7 @@ func (a *App) CheckSync() Sync {
 
 // Update pulls the latest version.
 func (a *App) Update() (string, error) {
-	cfg := a.config()
+	cfg := a.snapshot()
 	if !game.IsRepo(cfg.GameDir) {
 		return "", fmt.Errorf("this is not a shared game folder")
 	}
@@ -588,7 +632,7 @@ func (a *App) Update() (string, error) {
 
 // History is the "previous updates" list.
 func (a *App) History() []game.Change {
-	list, err := game.History(a.config().GameDir, 30)
+	list, err := game.History(a.snapshot().GameDir, 30)
 	if err != nil || list == nil {
 		return []game.Change{}
 	}
@@ -597,7 +641,7 @@ func (a *App) History() []game.Change {
 
 // Play runs the game in Godot, downloading Godot first if needed.
 func (a *App) Play() (string, error) {
-	cfg := a.config()
+	cfg := a.snapshot()
 	if cfg.GameDir == "" {
 		return "", fmt.Errorf("open a project first")
 	}
@@ -606,8 +650,7 @@ func (a *App) Play() (string, error) {
 		if godot, err = game.InstallGodot(cfg); err != nil {
 			return "", fmt.Errorf("could not get the game engine: %v", err)
 		}
-		cfg.GodotPath = godot
-		_ = cfg.Save()
+		_ = a.change(func(cfg *config.Config) { cfg.GodotPath = godot })
 	}
 	if err := game.PlayDetached(godot, cfg.GameDir); err != nil {
 		return "", err
@@ -618,7 +661,7 @@ func (a *App) Play() (string, error) {
 // Build opens the assistant in the game folder, installing it first when it
 // is missing. With a task id it claims that task first.
 func (a *App) Build(taskID string) (string, error) {
-	cfg := a.config()
+	cfg := a.snapshot()
 	if cfg.GameDir == "" {
 		return "", fmt.Errorf("open a project first")
 	}
@@ -627,13 +670,16 @@ func (a *App) Build(taskID string) (string, error) {
 		return "", err
 	}
 
+	var task *tasks.Task
 	if taskID != "" {
-		if err := tasks.Claim(cfg, taskID, a.name()); err != nil {
+		if err := tasks.Claim(cfg, taskID); err != nil {
 			return "", err
 		}
+		if task, err = tasks.GetWithComments(cfg, taskID); err != nil {
+			return "", fmt.Errorf("could not read task #%s: %v", taskID, err)
+		}
 	}
-	cfg.TaskID = taskID
-	if err := cfg.Save(); err != nil {
+	if err := a.change(func(cfg *config.Config) { cfg.TaskID = taskID }); err != nil {
 		return "", err
 	}
 
@@ -648,16 +694,12 @@ func (a *App) Build(taskID string) (string, error) {
 		msg = "Installing " + t.Name + ", then opening it..."
 	}
 
-	var task *tasks.Task
-	if taskID != "" {
-		task = tasks.Find(a.Tasks(), taskID)
-	}
 	if err := tasks.WriteBrief(cfg.GameDir, task); err != nil {
 		return "", fmt.Errorf("could not write the task brief: %v", err)
 	}
 
 	env := append(os.Environ(), "PATH="+game.PathWithExtras())
-	env = append(env, game.HarnessEnv(cfg, a.name(), taskID)...)
+	env = append(env, game.HarnessEnv(cfg, personName(cfg), taskID)...)
 	if err := openTerminal(cfg.GameDir, line, env); err != nil {
 		return "", err
 	}
@@ -666,7 +708,7 @@ func (a *App) Build(taskID string) (string, error) {
 
 // Tasks lists everything on the board.
 func (a *App) Tasks() []tasks.Task {
-	list, err := tasks.Load(a.config())
+	list, err := tasks.Load(a.snapshot())
 	if err != nil || list == nil {
 		return []tasks.Task{}
 	}
@@ -679,11 +721,12 @@ func (a *App) AddTask(title string) error {
 	if title == "" {
 		return fmt.Errorf("describe the idea first")
 	}
-	_, err := tasks.Create(a.config(), title, a.name())
+	cfg := a.snapshot()
+	_, err := tasks.Create(cfg, title, personName(cfg))
 	return err
 }
 
 // Comment adds a message to a task's discussion.
 func (a *App) Comment(taskID, text string) error {
-	return tasks.AddComment(a.config(), taskID, a.name(), text)
+	return tasks.AddComment(a.snapshot(), taskID, text)
 }

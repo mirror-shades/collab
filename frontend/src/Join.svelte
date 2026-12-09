@@ -1,34 +1,50 @@
 <script>
-  // onDone gets the code; Setup redeems it along with your name.
-  // error: why the last code was refused, when Setup sent you back.
+  import { api, errText } from './api.js'
+
+  // onDone gets the code once the server says it is good; Setup redeems it
+  // along with your name. error: why the last code was refused, when Setup
+  // sent you back.
   let { onDone, code = '', error = '' } = $props()
 
   let invite = $state(code)
+  let problem = $state(error)
+  let checking = $state(false)
 
-  const ready = $derived(invite.trim() !== '')
+  const ready = $derived(invite.trim() !== '' && !checking)
 
-  function next() {
-    if (ready) onDone(invite.trim())
+  async function next() {
+    if (!ready) return
+    const c = invite.trim()
+    checking = true
+    problem = ''
+    try {
+      await api().CheckInvite(c)
+      onDone(c)
+    } catch (e) {
+      problem = errText(e)
+    } finally {
+      checking = false
+    }
   }
 </script>
 
 <div class="page">
   <section class="box">
-    <div class="grid">
-      <input
-        id="inv"
-        bind:value={invite}
-        placeholder="invite code"
-        spellcheck="false"
-        autocomplete="off"
-        {@attach (el) => el.focus()}
-        onkeydown={(e) => e.key === 'Enter' && next()}
-      />
-    </div>
+    <input
+      bind:value={invite}
+      placeholder="Invite code"
+      aria-label="Invite code"
+      class:bad={!!problem}
+      oninput={() => (problem = '')}
+      spellcheck="false"
+      autocomplete="off"
+      {@attach (el) => el.focus()}
+      onkeydown={(e) => e.key === 'Enter' && next()}
+    />
 
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if problem}<p class="error">{problem}</p>{/if}
 
-    <button class="go" onclick={next} disabled={!ready}>Enter</button>
+    <button class="btn primary go" onclick={next} disabled={!ready}>{checking ? 'Checking...' : 'Continue'}</button>
   </section>
 </div>
 
@@ -41,44 +57,34 @@
   }
 
   .box {
-    width: min(760px, 100%);
-    padding: 40px 48px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 48px;
-    text-align: center;
+    width: min(440px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
   }
 
-  .grid {
-    display: grid;
-    justify-items: center;
-    max-width: 320px;
-    margin: 0 auto;
-  }
-
-  .grid input {
-    width: 100%;
-    text-align: center;
+  input {
+    height: 52px;
+    font-family: var(--mono);
     font-size: 18px;
-    letter-spacing: 0.08em;
+    letter-spacing: 2px;
+  }
+
+  input::placeholder {
+    font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+    letter-spacing: 0;
+  }
+
+  input.bad {
+    border-color: var(--warn-line);
   }
 
   .error {
-    color: #ff8a8a;
-    font-size: 14px;
+    margin: -8px 0 0;
   }
 
   .go {
-    margin-top: 24px;
-    padding: 10px 40px;
-    background: var(--accent);
-    border: none;
-    border-radius: 10px;
-    color: white;
+    height: 48px;
     font-size: 16px;
-  }
-
-  .go:disabled {
-    opacity: 0.6;
   }
 </style>
