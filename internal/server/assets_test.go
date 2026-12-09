@@ -51,7 +51,7 @@ func (f *fakePixelLab) handler(base func() string) http.Handler {
 	mux.HandleFunc("POST /create-character-v3", func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		json.NewDecoder(r.Body).Decode(&req)
-		if req["description"] != "a knight" || req["n_directions"] != float64(4) {
+		if req["description"] != "a knight" || req["n_directions"] != float64(8) {
 			reply(w, 422, `{"detail":"unexpected request"}`)
 			return
 		}
@@ -204,7 +204,7 @@ func TestImageIsRecordedAgainstTheMember(t *testing.T) {
 func TestCharacterJobIsPrivateAndChargedOnce(t *testing.T) {
 	rig := newAssetRig(t)
 	code, res, body := rig.do(t, http.MethodPost, "/api/assets/character", "tok-sam",
-		`{"game":"dungeon","description":"a knight","directions":4,"size":64}`)
+		`{"game":"dungeon","description":"a knight","directions":8,"size":64}`)
 	if code != http.StatusAccepted || res.Job != "job-c" {
 		t.Fatalf("%d %s", code, body)
 	}
@@ -270,7 +270,7 @@ func TestSweepSettlesUnpolledJobs(t *testing.T) {
 	rig := newAssetRig(t)
 	frame := base64.StdEncoding.EncodeToString([]byte("frame"))
 	rig.do(t, http.MethodPost, "/api/assets/animate", "tok-sam", `{"description":"walk","first_frame":"`+frame+`"}`)
-	rig.do(t, http.MethodPost, "/api/assets/character", "tok-ana", `{"description":"a knight","directions":4}`)
+	rig.do(t, http.MethodPost, "/api/assets/character", "tok-ana", `{"description":"a knight","directions":8}`)
 
 	rig.pl.set("job-a", "completed")
 	rig.a.SweepOnce(context.Background())

@@ -1,14 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"image"
-	_ "image/jpeg" // reference art may be a JPEG
-	"image/png"
 	"io"
 	"os"
 	"os/signal"
@@ -38,9 +34,6 @@ import (
 const (
 	assetPollEvery = 5 * time.Second
 	assetMaxWait   = 15 * time.Minute
-	// Pixel Lab takes reference art up to 256 px a side; bigger is
-	// usually upscaled pixel art, which unzoom shrinks back first.
-	maxReferenceSide = 256
 )
 
 // these are swapped in tests
@@ -203,7 +196,7 @@ func (c *assetCmd) image(args []string) error {
 	req := c.common(desc, *seed)
 	req["width"], req["height"], req["no_background"] = w, h, *noBG
 	if *view != "" {
-		req["view"] = pixelLabView(*view)
+		req["view"] = art.View(*view)
 	}
 	if *best {
 		req["quality"] = "best"
@@ -225,13 +218,16 @@ func (c *assetCmd) character(args []string) error {
 		return err
 	}
 	name, desc := pos[0], pos[1]
+	if *dirs == 4 && *ref == "" {
+		return fmt.Errorf("--directions 4 needs --ref (your own south-facing sprite); from a description Pixel Lab always draws 8")
+	}
 	if err := c.free("character", name); err != nil {
 		return err
 	}
 	req := c.common(desc, *seed)
 	req["name"], req["size"], req["directions"] = name, *size, *dirs
 	if *view != "" {
-		req["view"] = pixelLabView(*view)
+		req["view"] = art.View(*view)
 	}
 	if *ref != "" {
 		png, err := c.reference(*ref)
@@ -290,7 +286,7 @@ func (c *assetCmd) tileset(args []string) error {
 	req := c.common(desc, *seed)
 	req["lower"], req["upper"], req["transition"], req["tile"] = lower, upper, *transition, *tile
 	if *view != "" {
-		req["view"] = pixelLabView(*view)
+		req["view"] = art.View(*view)
 	}
 	settings := map[string]any{"lower": lower, "upper": upper, "transition": *transition, "tile": *tile, "view": *view}
 	return c.run("tileset", name, desc, req, settings)
@@ -311,7 +307,7 @@ func (c *assetCmd) unzoom(args []string) error {
 	if !art.Inside(c.game, out) {
 		return fmt.Errorf("%s is outside the game folder", pos[1])
 	}
-	png, err := c.unzoomBytes(in)
+	png, err := c.client.Unzoom(c.ctx, in, filepath.Base(c.game))
 	if err != nil {
 		return err
 	}
@@ -388,48 +384,14 @@ func (c *assetCmd) reference(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(b))
+	out, shrunk, err := c.client.Reference(c.ctx, b, filepath.Base(c.game))
 	if err != nil {
-		return nil, fmt.Errorf("%s is not a PNG or JPEG: %v", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if cfg.Width <= maxReferenceSide && cfg.Height <= maxReferenceSide {
-		if format == "png" {
-			return b, nil
-		}
-		img, _, err := image.Decode(bytes.NewReader(b))
-		if err != nil {
-			return nil, fmt.Errorf("%s: %v", path, err)
-		}
-		var out bytes.Buffer
-		if err := png.Encode(&out, img); err != nil {
-			return nil, err
-		}
-		return out.Bytes(), nil
+	if shrunk {
+		fmt.Fprintf(c.stdout, "Shrank %s to true pixel size first.\n", path)
 	}
-	fmt.Fprintf(c.stdout, "%s is %dx%d; shrinking it to true pixel size first.\n", path, cfg.Width, cfg.Height)
-	b, err = c.unzoomBytes(b)
-	if err != nil {
-		return nil, err
-	}
-	if cfg, _, err = image.DecodeConfig(bytes.NewReader(b)); err == nil &&
-		(cfg.Width > maxReferenceSide || cfg.Height > maxReferenceSide) {
-		return nil, fmt.Errorf("%s is still %dx%d after shrinking; use art at most %d pixels a side",
-			path, cfg.Width, cfg.Height, maxReferenceSide)
-	}
-	return b, nil
-}
-
-func (c *assetCmd) unzoomBytes(in []byte) ([]byte, error) {
-	req := c.common("", -1)
-	req["image"] = in
-	res, err := c.client.Start(c.ctx, "unzoom", req)
-	if err != nil {
-		return nil, err
-	}
-	if len(res.Images) != 1 {
-		return nil, fmt.Errorf("unzoom sent %d images, want 1", len(res.Images))
-	}
-	return res.Images[0].PNG, nil
+	return out, nil
 }
 
 func (c *assetCmd) inGame(p string) string {
@@ -462,16 +424,6 @@ func parseSize(s string) (int, int, error) {
 		return 0, 0, fmt.Errorf("--size should look like 32x32 or 64")
 	}
 	return w, h, nil
-}
-
-// pixelLabView accepts low-top-down for Pixel Lab's "low top-down".
-func pixelLabView(v string) string {
-	v = strings.ToLower(strings.TrimSpace(v))
-	switch v {
-	case "low-top-down", "high-top-down":
-		return strings.Replace(v, "-", " ", 1)
-	}
-	return v
 }
 
 func kindWord(kind string) string {

@@ -1,0 +1,802 @@
+<script>
+  import { onMount } from 'svelte'
+  import { api, errText, ago } from './api.js'
+
+  // what you can make, and the folder each goes to by default when added
+  const KINDS = [
+    { id: 'image', label: 'Picture', folder: 'assets/art' },
+    { id: 'character', label: 'Character', folder: 'assets/art/characters' },
+    { id: 'animate', label: 'Animation', folder: 'assets/art/animations' },
+    { id: 'tileset', label: 'Tileset', folder: 'assets/art/tiles' },
+  ]
+  const kindLabel = (k) => KINDS.find((x) => x.id === k)?.label ?? k
+  const VIEWS = [
+    { id: '', label: 'Any' },
+    { id: 'side', label: 'Side' },
+    { id: 'low-top-down', label: 'Low top-down' },
+    { id: 'high-top-down', label: 'High top-down' },
+  ]
+
+  let enabled = $state(null) // null while asking
+  let items = $state([])
+  let message = $state('')
+  let now = $state(Date.now())
+
+  // the form
+  let kind = $state('image')
+  let description = $state('')
+  let name = $state('')
+  let size = $state(32) // image: square side; character: sprite size
+  let view = $state('')
+  let noBackground = $state(true)
+  let best = $state(false)
+  let directions = $state(8)
+  let reference = $state('') // a file, absolute or inside the game
+  let frames = $state(8)
+  let lower = $state('')
+  let upper = $state('')
+  let transition = $state('')
+  let tile = $state(16)
+  let starting = $state(false)
+
+  // the gallery
+  let selectedId = $state('')
+  const selected = $derived(items.find((i) => i.id === selectedId))
+  let addFolder = $state('')
+  let addName = $state('')
+  let overwrite = $state(false)
+  let adding = $state(false)
+  let frame = $state(0) // the animation preview's current frame
+
+  // every picture made so far, to start a character or animation from
+  const allPics = $derived(
+    items.flatMap((i) => (i.status === 'ready' || i.status === 'ingame' ? (i.pics ?? []).map((p) => ({ ...p, label: `${i.name} · ${p.name}` })) : []))
+  )
+
+  const canGenerate = $derived(
+    enabled &&
+      !starting &&
+      (kind === 'tileset' ? lower.trim() && upper.trim() : description.trim()) &&
+      (kind !== 'animate' || reference)
+  )
+
+  onMount(() => {
+    refresh()
+    api()
+      .ArtEnabled()
+      .then((on) => (enabled = on))
+      .catch((e) => ((enabled = false), (message = errText(e))))
+    const off = window.runtime?.EventsOn?.('art:changed', refresh)
+    const tick = setInterval(() => ((now = Date.now()), (frame += 1)), 150)
+    return () => {
+      off?.()
+      clearInterval(tick)
+    }
+  })
+
+  async function refresh() {
+    try {
+      items = (await api().ArtList()) ?? []
+    } catch (e) {
+      message = errText(e)
+    }
+  }
+
+  async function generate() {
+    if (!canGenerate) return
+    starting = true
+    message = ''
+    try {
+      const item = await api().ArtGenerate({
+        kind,
+        name: name.trim(),
+        description: description.trim(),
+        width: size,
+        height: size,
+        noBackground,
+        best,
+        size,
+        directions,
+        reference,
+        frames,
+        lower,
+        upper,
+        transition,
+        tile,
+        view: kind === 'animate' ? '' : view,
+      })
+      name = ''
+      await refresh()
+      select(item.id)
+    } catch (e) {
+      message = errText(e)
+    } finally {
+      starting = false
+    }
+  }
+
+  function pickKind(k) {
+    kind = k
+    if (k === 'image' && size > 128) size = 32
+    if (k === 'character' && size < 32) size = 64
+    if (k === 'character' && !reference) directions = 8
+  }
+
+  async function chooseReference() {
+    try {
+      const f = await api().ArtChooseImage()
+      if (f) reference = f
+    } catch (e) {
+      message = errText(e)
+    }
+  }
+
+  function select(id) {
+    selectedId = id
+    const it = items.find((i) => i.id === id)
+    overwrite = false
+    if (it) {
+      addFolder = KINDS.find((k) => k.id === it.kind)?.folder ?? 'assets/art'
+      addName = it.name
+    }
+  }
+
+  async function chooseFolder() {
+    try {
+      const f = await api().ArtChooseFolder(addFolder)
+      if (f !== '' || addFolder !== '') addFolder = f || addFolder
+    } catch (e) {
+      message = errText(e)
+    }
+  }
+
+  async function addToGame() {
+    if (!selected || adding) return
+    adding = true
+    message = ''
+    try {
+      const where = await api().ArtAdd(selected.id, addFolder, addName, overwrite)
+      message = `Added to the game as ${where}. Commit it with your work (or ask your assistant to hook it up).`
+      overwrite = false
+      await refresh()
+    } catch (e) {
+      message = errText(e)
+      if (/already exists/.test(message)) overwrite = false
+    } finally {
+      adding = false
+    }
+  }
+
+  async function stop() {
+    try {
+      await api().ArtStop(selected.id)
+    } catch (e) {
+      message = errText(e)
+    }
+  }
+
+  async function discard() {
+    const id = selected.id
+    try {
+      await api().ArtDiscard(id)
+      selectedId = ''
+      await refresh()
+    } catch (e) {
+      message = errText(e)
+    }
+  }
+
+  // fill the form from an existing piece, to make another like it
+  function again(it) {
+    kind = it.kind
+    const s = it.settings ?? {}
+    if (it.kind === 'tileset') {
+      lower = s.lower ?? ''
+      upper = s.upper ?? ''
+      transition = s.transition ?? ''
+      tile = s.tile ?? 16
+    } else {
+      description = it.description
+    }
+    if (s.view) view = s.view
+    if (it.kind === 'image' && s.size) size = Number(String(s.size).split('x')[0]) || 32
+    if (it.kind === 'character') size = s.size ?? 64
+    if (s.no_background !== undefined) noBackground = !!s.no_background
+    best = !!s.best
+    name = ''
+  }
+
+  function startFrom(pic, k) {
+    kind = k
+    reference = pic.path
+    if (k === 'animate') description = ''
+  }
+
+  const statusText = (it) =>
+    ({
+      drawing: `Drawing · ${ago(Date.parse(it.started), now).replace(' ago', '')}`,
+      ready: it.addedTo?.length ? 'Added' : 'Ready',
+      failed: 'Failed',
+      ingame: 'In the game',
+    })[it.status] ?? it.status
+
+  const refLabel = $derived(
+    allPics.find((p) => p.path === reference)?.label ?? (reference ? reference.split(/[\\/]/).pop() : '')
+  )
+  const isAnimation = (it) => it.kind === 'animate' && it.pics?.length > 1
+</script>
+
+<div class="art">
+  <aside>
+    <div class="form">
+      <div class="kinds" role="radiogroup" aria-label="What to make">
+        {#each KINDS as k (k.id)}
+          <button role="radio" aria-checked={kind === k.id} class:on={kind === k.id} onclick={() => pickKind(k.id)}>{k.label}</button>
+        {/each}
+      </div>
+
+      {#if kind === 'tileset'}
+        <label>Lower ground<input bind:value={lower} placeholder="e.g. deep blue water" /></label>
+        <label>Upper ground<input bind:value={upper} placeholder="e.g. sandy beach" /></label>
+        <label>In between (optional)<input bind:value={transition} placeholder="e.g. foam and wet sand" /></label>
+      {:else}
+        <label>
+          {kind === 'animate' ? 'What happens' : 'Describe it'}
+          <textarea
+            rows="3"
+            bind:value={description}
+            placeholder={kind === 'animate' ? 'e.g. walks to the right' : kind === 'character' ? 'e.g. a small knight with a blue cape' : 'e.g. a red potion bottle'}
+            onkeydown={(e) => (e.ctrlKey || e.metaKey) && e.key === 'Enter' && generate()}
+          ></textarea>
+        </label>
+      {/if}
+
+      {#if kind === 'character' || kind === 'animate'}
+        <div class="field">
+          <span>{kind === 'animate' ? 'First frame' : 'Starting picture (optional)'}</span>
+          <div class="row">
+            <select bind:value={reference} aria-label="Pick from your art">
+              <option value="">{kind === 'animate' ? 'Pick a picture...' : 'None: draw from the description'}</option>
+              {#each allPics as p (p.path)}
+                <option value={p.path}>{p.label}</option>
+              {/each}
+              {#if reference && !allPics.some((p) => p.path === reference)}
+                <option value={reference}>{refLabel}</option>
+              {/if}
+            </select>
+            <button class="btn" onclick={chooseReference}>Browse</button>
+          </div>
+        </div>
+      {/if}
+
+      <div class="grid">
+        {#if kind === 'image'}
+          <label>Size
+            <select bind:value={size}>
+              {#each [16, 24, 32, 48, 64, 96, 128] as s}<option value={s}>{s} × {s}</option>{/each}
+            </select>
+          </label>
+        {:else if kind === 'character'}
+          <label>Size
+            <select bind:value={size}>
+              {#each [32, 48, 64, 96, 128] as s}<option value={s}>{s} × {s}</option>{/each}
+            </select>
+          </label>
+          <label>Directions
+            <select bind:value={directions}>
+              <option value={8}>8</option>
+              <option value={4} disabled={!reference}>4 (needs a starting picture)</option>
+            </select>
+          </label>
+        {:else if kind === 'animate'}
+          <label>Frames
+            <select bind:value={frames}>
+              {#each [4, 6, 8, 10, 12, 16] as f}<option value={f}>{f}</option>{/each}
+            </select>
+          </label>
+        {:else}
+          <label>Tile size
+            <select bind:value={tile}>
+              {#each [16, 24, 32, 64] as t}<option value={t}>{t} × {t}</option>{/each}
+            </select>
+          </label>
+        {/if}
+        {#if kind !== 'animate'}
+          <label>Seen from
+            <select bind:value={view}>
+              {#each VIEWS.filter((v) => kind !== 'tileset' || v.id !== 'side') as v}<option value={v.id}>{v.label}</option>{/each}
+            </select>
+          </label>
+        {/if}
+      </div>
+
+      {#if kind === 'image'}
+        <label class="check"><input type="checkbox" bind:checked={noBackground} /> Transparent background</label>
+        <label class="check"><input type="checkbox" bind:checked={best} /> Best quality (slower)</label>
+      {/if}
+
+      <label>Name (optional)<input bind:value={name} placeholder="made from the description" /></label>
+
+      <button class="btn primary big" onclick={generate} disabled={!canGenerate}>
+        {starting ? 'Starting...' : 'Generate'}
+      </button>
+      <p class="note">
+        {#if enabled === false}
+          Art generation is off on the studio server.
+        {:else}
+          Paid for by the studio. Pictures take seconds; characters, animations and tilesets a few minutes.
+        {/if}
+      </p>
+    </div>
+  </aside>
+
+  <main>
+    {#if message}
+      <div class="message">
+        <p>{message}</p>
+        <button class="close" aria-label="Dismiss" onclick={() => (message = '')}>
+          <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" /></svg>
+        </button>
+      </div>
+    {/if}
+
+    {#if selected}
+      <article class="detail">
+        <button class="back" onclick={() => (selectedId = '')}>← All art</button>
+        <h1>{selected.name}</h1>
+        <p class="sub">
+          {kindLabel(selected.kind)} · {statusText(selected)}{selected.by ? ` · ${selected.by}` : ''}
+        </p>
+        {#if selected.description}<p class="desc">{selected.description}</p>{/if}
+
+        {#if selected.status === 'drawing'}
+          <div class="drawing"><span class="spinner"></span> Drawing… you can keep working; it carries on in the background.</div>
+        {:else if selected.status === 'failed'}
+          <p class="error">{selected.error}</p>
+        {/if}
+
+        {#if isAnimation(selected)}
+          <div class="preview">
+            <img class="pixel" src={selected.pics[frame % selected.pics.length].url} alt="animation preview" />
+          </div>
+        {/if}
+
+        {#if selected.pics?.length}
+          <div class="pics" class:many={selected.pics.length > 1}>
+            {#each selected.pics as p (p.name)}
+              <figure>
+                <img class="pixel" src={p.url} alt={p.name} />
+                <figcaption>
+                  {p.name}
+                  <span class="uses">
+                    <button class="inline-link" onclick={() => startFrom(p, 'animate')}>Animate</button>
+                    {#if selected.kind !== 'tileset'}
+                      · <button class="inline-link" onclick={() => startFrom(p, 'character')}>Make a character</button>
+                    {/if}
+                  </span>
+                </figcaption>
+              </figure>
+            {/each}
+          </div>
+        {/if}
+
+        {#if selected.status === 'ready'}
+          <section class="add">
+            <h2>Add to the game</h2>
+            {#if selected.addedTo?.length}
+              <p class="sub">Already added as {selected.addedTo.join(', ')}</p>
+            {/if}
+            <div class="row">
+              <input bind:value={addFolder} aria-label="Folder in the game" placeholder="assets/art" />
+              <button class="btn" onclick={chooseFolder}>Choose folder</button>
+            </div>
+            <div class="row">
+              <input bind:value={addName} aria-label="Name" placeholder="name" />
+              <button class="btn primary" onclick={addToGame} disabled={adding || !addName.trim()}>{adding ? 'Adding...' : overwrite ? 'Replace' : 'Add'}</button>
+            </div>
+            <p class="sub">
+              Goes in as {addFolder || '(the game folder)'}/{addName || 'name'}{selected.pics.length > 1 ? '/' : '.png'}
+              {#if /already exists/.test(message)}
+                · <label class="check inline"><input type="checkbox" bind:checked={overwrite} /> Replace what's there</label>
+              {/if}
+            </p>
+          </section>
+        {:else if selected.status === 'ingame'}
+          <p class="sub">In the game at {selected.where}</p>
+        {/if}
+
+        <div class="row actions">
+          {#if selected.status !== 'drawing'}
+            <button class="btn" onclick={() => again(selected)}>Make another like this</button>
+          {/if}
+          {#if selected.status === 'drawing'}
+            <button class="btn" onclick={stop}>Stop</button>
+          {/if}
+          {#if selected.status !== 'ingame'}
+            <button class="btn" onclick={discard}>{selected.addedTo?.length ? 'Remove from this list' : 'Discard'}</button>
+          {/if}
+        </div>
+      </article>
+    {:else}
+      <div class="gallery">
+        {#each items as it (it.id)}
+          <button class="tile" onclick={() => select(it.id)}>
+            <span class="thumb">
+              {#if it.pics?.length}
+                <img class="pixel" src={(isAnimation(it) ? it.pics[frame % it.pics.length] : it.pics.find((p) => p.name === 'south.png') ?? it.pics[0]).url} alt="" />
+              {:else if it.status === 'drawing'}
+                <span class="spinner"></span>
+              {:else}
+                <span class="none">!</span>
+              {/if}
+            </span>
+            <span class="tname">{it.name}</span>
+            <span class="tmeta" class:warn={it.status === 'failed'} class:live={it.status === 'drawing'}>{kindLabel(it.kind)} · {statusText(it)}</span>
+          </button>
+        {:else}
+          <p class="empty">{enabled === false ? 'Art generation is off on the studio server.' : 'Nothing made yet. Describe something on the left and press Generate.'}</p>
+        {/each}
+      </div>
+    {/if}
+  </main>
+</div>
+
+<style>
+  .art {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 360px 1fr;
+  }
+
+  aside {
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--sunk);
+  }
+
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 24px;
+  }
+
+  .kinds {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 3px;
+    background: var(--bg);
+  }
+
+  .kinds button {
+    height: 32px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  .kinds button.on {
+    background: var(--raised);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  label,
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  label input,
+  label select,
+  label textarea,
+  .field select {
+    color: var(--text);
+    font-size: 14px;
+    background: var(--bg);
+  }
+
+  label textarea {
+    resize: vertical;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .check {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    color: var(--soft);
+    font-size: 14px;
+  }
+
+  .check input {
+    height: auto;
+    accent-color: var(--primary);
+  }
+
+  .check.inline {
+    display: inline-flex;
+  }
+
+  .row {
+    display: flex;
+    gap: 2px;
+  }
+
+  .row input,
+  .row select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .row :global(.btn) {
+    height: 44px;
+  }
+
+  .note {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--dim);
+  }
+
+  main {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 32px 40px;
+  }
+
+  .message {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    max-width: 760px;
+    margin-bottom: 24px;
+    padding: 12px 12px 12px 16px;
+    background: var(--raised);
+  }
+
+  .message p {
+    flex: 1;
+    margin: 4px 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--soft);
+  }
+
+  .close {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    color: var(--dim);
+  }
+
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 12px;
+  }
+
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px;
+    text-align: left;
+    background: var(--sunk);
+  }
+
+  .tile:hover {
+    background: var(--raised);
+  }
+
+  .thumb {
+    height: 128px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 6px;
+    background: repeating-conic-gradient(#1a3432 0% 25%, #142c2a 0% 50%) 0 0 / 16px 16px;
+  }
+
+  .thumb img {
+    max-width: 112px;
+    max-height: 112px;
+    width: 112px;
+    height: 112px;
+    object-fit: contain;
+  }
+
+  .none {
+    color: var(--warn);
+    font-size: 24px;
+    font-weight: 700;
+  }
+
+  .tname {
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tmeta {
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .tmeta.warn {
+    color: var(--warn);
+  }
+
+  .tmeta.live {
+    color: var(--mint);
+  }
+
+  .pixel {
+    image-rendering: pixelated;
+  }
+
+  .spinner {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--line);
+    border-top-color: var(--mint);
+    border-radius: 50%;
+    animation: spin 0.9s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .empty {
+    grid-column: 1 / -1;
+    color: var(--dim);
+    font-size: 14px;
+    text-align: center;
+    margin: 48px 0;
+  }
+
+  .detail {
+    max-width: 860px;
+  }
+
+  .back {
+    padding: 0;
+    margin-bottom: 16px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  .back:hover {
+    color: var(--text);
+  }
+
+  h1 {
+    margin: 0 0 6px;
+    font-size: 26px;
+    font-weight: 700;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .sub {
+    margin: 0;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  .desc {
+    margin: 12px 0 0;
+    font-size: 15px;
+    line-height: 1.5;
+    color: var(--soft);
+  }
+
+  .drawing {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 20px;
+    font-size: 14px;
+    color: var(--soft);
+  }
+
+  .preview {
+    display: inline-grid;
+    place-items: center;
+    margin-top: 20px;
+    padding: 12px;
+    background: repeating-conic-gradient(#1a3432 0% 25%, #142c2a 0% 50%) 0 0 / 16px 16px;
+  }
+
+  .preview img {
+    width: 192px;
+    height: 192px;
+    object-fit: contain;
+  }
+
+  .pics {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px;
+    margin-top: 20px;
+  }
+
+  .pics.many {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+
+  figure {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  figure img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
+    background: repeating-conic-gradient(#1a3432 0% 25%, #142c2a 0% 50%) 0 0 / 16px 16px;
+  }
+
+  figcaption {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--dim);
+    font-family: var(--mono);
+  }
+
+  .uses {
+    font-family: inherit;
+  }
+
+  .inline-link {
+    padding: 0;
+    color: var(--mint);
+    font-size: 12px;
+  }
+
+  .inline-link:hover {
+    text-decoration: underline;
+  }
+
+  .add {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 28px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+    max-width: 560px;
+  }
+
+  .actions {
+    margin-top: 28px;
+    gap: 8px;
+  }
+
+  .error {
+    margin-top: 16px;
+  }
+</style>

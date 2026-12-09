@@ -171,7 +171,7 @@ func TestAssetCharacterWaitsForTheJob(t *testing.T) {
 		"character": `{"job":"job-character","status":"completed","images":[{"name":"north","png":"bm9ydGg="},{"name":"south","png":"c291dGg="}],"data":{"id":"char-1","rotation_urls":{"north":"x"}}}`,
 	}}
 	game, run := setupAssetCmd(t, f)
-	code, out, errOut := run("character", "hero", "a hero", "--directions", "4")
+	code, out, errOut := run("character", "hero", "a hero")
 	if code != 0 {
 		t.Fatalf("code %d: %s", code, errOut)
 	}
@@ -231,6 +231,7 @@ func TestAssetRefusesBadInput(t *testing.T) {
 		{"image", "Big Knight", "x"},
 		{"image", "knight"},
 		{"animate", "walk", "walk"},
+		{"character", "hero", "a hero", "--directions", "4"},
 		{"image", "knight", "x", "--size", "big"},
 		{"unzoom", "a.png", "../../outside.png"},
 	} {

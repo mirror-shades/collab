@@ -221,6 +221,10 @@ func (a *Assets) handleCharacter(w http.ResponseWriter, r *http.Request, member 
 	}
 	if len(req.Reference) > 0 {
 		pr.ReferenceImage = pixellab.PNG(req.Reference)
+	} else if req.Directions == 4 {
+		// Pixel Lab draws 8 from a description; 4 only around your own sprite
+		writeError(w, http.StatusBadRequest, "4 directions needs a reference sprite; without one Pixel Lab draws 8")
+		return
 	}
 	st, err := a.PL.CreateCharacter(r.Context(), pr)
 	a.started(w, member, "character", req.common, st, err)

@@ -384,7 +384,7 @@ It saves everything under `assets/generated/<kind>/<name>/`, with an
 # bash
 "$COLLAB_APP" asset status
 "$COLLAB_APP" asset image     <name> "description" --size 32x32 [--view side] [--no-bg] [--best]
-"$COLLAB_APP" asset character <name> "description" --size 64 [--directions 8] [--view low-top-down] [--ref file.png]
+"$COLLAB_APP" asset character <name> "description" --size 64 [--view low-top-down] [--ref file.png [--directions 4]]
 "$COLLAB_APP" asset animate   <name> "action" --from assets/generated/characters/<name>/south.png [--frames 8]
 "$COLLAB_APP" asset tileset   <name> "lower terrain" "upper terrain" --tile 16 [--transition "..."] [--view high-top-down]
 "$COLLAB_APP" asset unzoom    <in.png> <out.png>
@@ -398,7 +398,8 @@ It saves everything under `assets/generated/<kind>/<name>/`, with an
 - `<name>` is lowercase, like `knight` or `grass_water`. An existing name is
   refused; add `--replace` only to remake that asset on purpose.
 - What you get: `image` one picture (`--best` is slower and better);
-  `character` one picture per direction (`south.png`, `north-east.png`, ...);
+  `character` one picture per direction (`south.png`, `north-east.png`, ...;
+  8 directions, or 4 with `--directions 4` when you give `--ref`);
   `animate` numbered frames (`frame-00.png`, ...) from one starting frame;
   `tileset` connecting top-down tiles between two terrains, with the
   corner layout in `asset.json`. `--view` is `side`, `low-top-down` or

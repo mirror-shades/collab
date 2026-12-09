@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api, errText, ago } from './api.js'
   import Avatar from './Avatar.svelte'
+  import Art from './Art.svelte'
 
   let { onBack } = $props()
 
@@ -15,6 +16,7 @@
   let checking = $state(false)
   let now = $state(Date.now())
 
+  let view = $state('tasks') // tasks | art
   let selectedId = $state('')
   let message = $state('')
   let busy = $state('') // play | build | update | submit | ''
@@ -240,6 +242,11 @@
       <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
     </button>
 
+    <div class="views" role="tablist" aria-label="View">
+      <button role="tab" aria-selected={view === 'tasks'} class:on={view === 'tasks'} onclick={() => (view = 'tasks')}>Tasks</button>
+      <button role="tab" aria-selected={view === 'art'} class:on={view === 'art'} onclick={() => (view = 'art')}>Art</button>
+    </div>
+
     <span class="sync" title={status?.dir ?? ''}>
       {#if !sync}
         Checking...
@@ -278,6 +285,9 @@
     </div>
   </header>
 
+  {#if view === 'art'}
+    <Art />
+  {:else}
   <div class="layout">
     <aside>
       <div class="tools">
@@ -454,6 +464,7 @@
       {/if}
     </main>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -497,6 +508,25 @@
 
   .game:hover {
     background: var(--raised);
+  }
+
+  .views {
+    display: flex;
+    padding: 3px;
+    background: var(--sunk);
+  }
+
+  .views button {
+    height: 30px;
+    padding: 0 14px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  .views button.on {
+    background: var(--raised);
+    color: var(--text);
+    font-weight: 600;
   }
 
   .sync {

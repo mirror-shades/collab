@@ -1,0 +1,198 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"collab/internal/art"
+	"collab/internal/config"
+)
+
+func artApp(t *testing.T, f *fakeArtServer) (*App, string) {
+	t.Helper()
+	game, _ := setupAssetCmd(t, f) // fake server, signed in as sam
+	return &App{cfg: &config.Config{GameDir: game, Name: "Sam"}}, game
+}
+
+// waitArt polls ArtList until the item leaves "drawing".
+func waitArt(t *testing.T, a *App, id string) ArtItem {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		items, err := a.ArtList()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range items {
+			if it.ID == id && it.Status != "drawing" {
+				return it
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s still drawing", id)
+	return ArtItem{}
+}
+
+func TestArtTabPictureToGame(t *testing.T) {
+	a, game := artApp(t, &fakeArtServer{})
+
+	item, err := a.ArtGenerate(ArtRequest{Kind: "image", Description: "A small Knight!", Width: 32, NoBackground: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Name != "small_knight" || item.Status != "drawing" {
+		t.Fatalf("item = %+v", item)
+	}
+	done := waitArt(t, a, item.ID)
+	if done.Status != "ready" || len(done.Pics) != 1 || !strings.HasPrefix(done.Pics[0].URL, "data:image/png;base64,") {
+		t.Fatalf("done = %+v", done)
+	}
+
+	// nothing lands in the game until it is added
+	if _, err := os.Stat(filepath.Join(game, "assets")); err == nil {
+		t.Fatal("generating wrote into the game")
+	}
+
+	where, err := a.ArtAdd(item.ID, "assets/art/items", "knight", false)
+	if err != nil || where != "assets/art/items/knight.png" {
+		t.Fatalf("add: %q %v", where, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(game, "assets", "art", "items", "knight.png")); string(b) != "knight" {
+		t.Fatalf("knight.png = %q", b)
+	}
+	if _, err := a.ArtAdd(item.ID, "assets/art/items", "knight", false); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("second add: %v", err)
+	}
+	if _, err := a.ArtAdd(item.ID, "assets/art/items", "knight", true); err != nil {
+		t.Fatalf("overwrite: %v", err)
+	}
+	for _, bad := range []string{"..", filepath.Dir(game), ".collab", ".godot/x"} {
+		if _, err := a.ArtAdd(item.ID, bad, "knight", false); err == nil {
+			t.Errorf("added into %q", bad)
+		}
+	}
+
+	items, _ := a.ArtList()
+	if len(items) != 1 || len(items[0].AddedTo) != 2 {
+		t.Fatalf("list = %+v", items)
+	}
+
+	if err := a.ArtDiscard(item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if items, _ := a.ArtList(); len(items) != 0 {
+		t.Fatalf("after discard: %+v", items)
+	}
+	if _, err := os.Stat(filepath.Join(game, "assets", "art", "items", "knight.png")); err != nil {
+		t.Fatal("discarding removed the copy in the game")
+	}
+}
+
+func TestArtTabCharacterAddsAFolder(t *testing.T) {
+	f := &fakeArtServer{polls: 2, results: map[string]string{
+		"character": `{"job":"job-character","status":"completed","images":[{"name":"north","png":"bm9ydGg="},{"name":"south","png":"c291dGg="}],"data":{"id":"char-1","rotation_urls":{"north":"https://x/n.png?t=1"}}}`,
+	}}
+	a, game := artApp(t, f)
+
+	if _, err := a.ArtGenerate(ArtRequest{Kind: "character", Description: "a hero", Directions: 4}); err == nil {
+		t.Fatal("4 directions without a starting picture was sent")
+	}
+	item, err := a.ArtGenerate(ArtRequest{Kind: "character", Name: "hero", Description: "a hero"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := waitArt(t, a, item.ID)
+	if done.Status != "ready" || len(done.Pics) != 2 || done.Pics[0].Name != "south.png" {
+		t.Fatalf("done = %+v", done)
+	}
+	where, err := a.ArtAdd(item.ID, "assets/art/characters", "hero", false)
+	if err != nil || where != "assets/art/characters/hero" {
+		t.Fatalf("add: %q %v", where, err)
+	}
+	b, err := os.ReadFile(filepath.Join(game, "assets", "art", "characters", "hero", "asset.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "rotation_urls") || !strings.Contains(string(b), "char-1") {
+		t.Fatalf("asset.json = %s", b)
+	}
+}
+
+func TestArtTabPicksUpAJobAfterRestart(t *testing.T) {
+	f := &fakeArtServer{results: map[string]string{
+		"animate": `{"job":"job-animate","status":"completed","images":[{"name":"images-00","png":"MA=="},{"name":"images-01","png":"MQ=="}]}`,
+	}}
+	a, game := artApp(t, f)
+	// collab closed while this was drawing
+	item := ArtItem{ID: "20261209-120000-abcdef", Kind: "animate", Name: "walk", Description: "walk", Status: "drawing", Job: "job-animate", Started: time.Now()}
+	if err := writeArtItem(game, item); err != nil {
+		t.Fatal(err)
+	}
+	done := waitArt(t, a, item.ID)
+	if done.Status != "ready" || len(done.Pics) != 2 || done.Pics[1].Name != "frame-01.png" {
+		t.Fatalf("done = %+v", done)
+	}
+}
+
+func TestArtTabFailureIsShown(t *testing.T) {
+	a, _ := artApp(t, &fakeArtServer{status: 402})
+	item, err := a.ArtGenerate(ArtRequest{Kind: "image", Description: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := waitArt(t, a, item.ID)
+	if done.Status != "failed" || !strings.Contains(done.Error, "out of Pixel Lab credits") {
+		t.Fatalf("done = %+v", done)
+	}
+	if _, err := a.ArtAdd(item.ID, "assets", "x", false); err == nil {
+		t.Fatal("added a failed generation")
+	}
+}
+
+func TestArtTabListsTheAssistantsArt(t *testing.T) {
+	a, game := artApp(t, &fakeArtServer{})
+	dir := filepath.Join(game, "assets", "generated", "images", "potion")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "image.png"), []byte("p"), 0o644)
+	rec, _ := json.Marshal(art.Record{Kind: "image", Name: "potion", Description: "a red potion", By: "Ana"})
+	os.WriteFile(filepath.Join(dir, "asset.json"), rec, 0o644)
+
+	items, err := a.ArtList()
+	if err != nil || len(items) != 1 {
+		t.Fatalf("%+v %v", items, err)
+	}
+	it := items[0]
+	if it.Status != "ingame" || it.Where != "assets/generated/images/potion" || it.By != "Ana" ||
+		len(it.Pics) != 1 || it.Pics[0].Path != "assets/generated/images/potion/image.png" {
+		t.Fatalf("item = %+v", it)
+	}
+}
+
+func TestArtSlug(t *testing.T) {
+	for in, want := range map[string]string{
+		"A small Knight!":                      "small_knight",
+		"the big red dragon with wings flying": "big_red_dragon_with",
+		"!!!":                                  "art",
+	} {
+		if got := artSlug(in); got != want {
+			t.Errorf("artSlug(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestArtListIsNeverNull(t *testing.T) {
+	a, _ := artApp(t, &fakeArtServer{})
+	items, err := a.ArtList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(items)
+	if string(b) != "[]" {
+		t.Fatalf("empty list is %s; the window needs []", b)
+	}
+}

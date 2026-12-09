@@ -68,14 +68,19 @@ func Save(gameDir string, rec Record, res *Result, replace bool) (dir string, er
 		return "", fmt.Errorf("%s already exists: pick another name, or add --replace to make it again",
 			filepath.ToSlash(rel(gameDir, dir)))
 	}
+	return dir, SaveTo(dir, rec, res)
+}
 
+// SaveTo writes res's images and asset.json into dir, replacing whatever
+// is there, as one swap.
+func SaveTo(dir string, rec Record, res *Result) error {
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return "", err
+		return err
 	}
 	tmp, err := os.MkdirTemp(parent, "."+rec.Name+"-*")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.RemoveAll(tmp) // gone after the rename; cleans up on failure
 
@@ -85,7 +90,7 @@ func Save(gameDir string, rec Record, res *Result, replace bool) (dir string, er
 	for i, im := range res.Images {
 		f := names[i] + ".png"
 		if err := os.WriteFile(filepath.Join(tmp, f), im.PNG, 0o644); err != nil {
-			return "", err
+			return err
 		}
 		rename[im.Name] = f
 		rec.Files = append(rec.Files, f)
@@ -94,25 +99,22 @@ func Save(gameDir string, rec Record, res *Result, replace bool) (dir string, er
 	rec.PixelLab = renameImages(res.Data, rename)
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "asset.json"), append(b, '\n'), 0o644); err != nil {
-		return "", err
+		return err
 	}
 
-	if replace {
-		old := tmp + ".old"
-		if err := os.Rename(dir, old); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("could not move the old %s aside (is it open somewhere?): %v", rec.Name, err)
-		}
-		if err := os.Rename(tmp, dir); err != nil {
-			_ = os.Rename(old, dir)
-			return "", err
-		}
-		_ = os.RemoveAll(old)
-		return dir, nil
+	old := tmp + ".old"
+	if err := os.Rename(dir, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("could not move the old %s aside (is it open somewhere?): %v", rec.Name, err)
 	}
-	return dir, os.Rename(tmp, dir)
+	if err := os.Rename(tmp, dir); err != nil {
+		_ = os.Rename(old, dir)
+		return err
+	}
+	_ = os.RemoveAll(old)
+	return nil
 }
 
 var frameName = regexp.MustCompile(`^images-(\d+)$`)
@@ -166,6 +168,9 @@ func renameImages(data json.RawMessage, files map[string]string) json.RawMessage
 					return map[string]any{"file": f}
 				}
 			}
+			// signed download links expire and point at the studio's
+			// Pixel Lab storage: the files themselves are what's kept
+			delete(t, "rotation_urls")
 			for k, x := range t {
 				t[k] = walk(x)
 			}
