@@ -32,6 +32,7 @@ internal/game               git, Godot install/run, assistant launch
 internal/join               the /api/join client
 internal/art                `collab asset ...`: art from the server, saved in the game
 internal/pixellab           Pixel Lab API client (server only; see docs/assets.md)
+internal/fal                fal.ai API client: sound effects, music, voices (server only)
 internal/forge             minimal Forgejo API client (PR + merge)
 internal/server             the join endpoint, invite store, forge client
 cmd/collab-server           the server binary

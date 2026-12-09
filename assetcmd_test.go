@@ -331,3 +331,28 @@ func TestAssetEditFolder(t *testing.T) {
 		t.Fatalf("request %v %v", f.requests, body)
 	}
 }
+
+func TestAssetSoundCommands(t *testing.T) {
+	wav := base64.StdEncoding.EncodeToString([]byte("RIFF....WAVE"))
+	f := &fakeArtServer{polls: 1, results: map[string]string{
+		"music": `{"job":"job-music","status":"completed","images":[{"name":"music","png":"` + wav + `","ext":"wav"}]}`,
+	}}
+	game, run := setupAssetCmd(t, f)
+
+	if code, _, errOut := run("voice", "guard", "Halt!", "--voice", "darth"); code != 1 || !strings.Contains(errOut, "am_onyx") {
+		t.Fatalf("unknown voice: %d %s", code, errOut)
+	}
+	code, out, errOut := run("music", "forest", "calm chiptune, loops", "--seconds", "30")
+	if code != 0 {
+		t.Fatalf("%d %s %s", code, out, errOut)
+	}
+	if !strings.Contains(out, "Making music") {
+		t.Errorf("output: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(game, "assets", "generated", "music", "forest", "forest.wav")); err != nil {
+		t.Fatal(err)
+	}
+	if body := f.bodies[0]; f.requests[0] != "music" || body["seconds"] != float64(30) || body["vocals"] != false {
+		t.Fatalf("request %v %v", f.requests, body)
+	}
+}

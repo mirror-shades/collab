@@ -6,6 +6,7 @@
   import Projects from './Projects.svelte'
   import NewGame from './NewGame.svelte'
   import Project from './Project.svelte'
+  import Profile from './Profile.svelte'
 
   // screens: loading, join, setup, projects, newgame, project. Joining comes first:
   // without an account on the studio server nothing else works.
@@ -77,11 +78,19 @@
   }
 
   // Setup is reachable from the menu once you have joined
-  const canSetup = $derived(['projects', 'project', 'newgame'].includes(screen))
+  const canSetup = $derived(['projects', 'project', 'newgame', 'profile'].includes(screen))
 
   function openSetup() {
     closeMenu()
     screen = 'setup'
+  }
+
+  // the profile goes back to wherever it was opened from
+  let beforeProfile = $state('projects')
+  function openProfile() {
+    closeMenu()
+    if (screen !== 'profile') beforeProfile = screen
+    screen = 'profile'
   }
 
   function enterInvite(code) {
@@ -122,6 +131,7 @@
     {#if menu}
       <div class="menu">
         {#if !confirming}
+          {#if canSetup}<button class="item" onclick={openProfile}>Profile</button>{/if}
           {#if canSetup}<button class="item" onclick={openSetup}>Setup</button>{/if}
           <button class="item" onclick={() => (confirming = true)}>Reset app data...</button>
           {#if version}<p class="version">collab {version}</p>{/if}
@@ -177,6 +187,8 @@
   <NewGame onCreated={() => (screen = 'project')} onCancel={() => (screen = 'projects')} />
 {:else if screen === 'project'}
   <Project onBack={() => (screen = 'projects')} />
+{:else if screen === 'profile'}
+  <Profile onBack={() => (screen = beforeProfile)} />
 {/if}
 {/key}
 

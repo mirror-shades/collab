@@ -103,6 +103,19 @@ collab-assets report --csv > spend.csv      # every charge
 collab-assets balance                       # what's left on the Pixel Lab account
 ```
 
+### Sound, music and voices (fal.ai)
+
+Put the studio's fal.ai API key (from fal.ai/dashboard/keys, an "API"
+key) in `FAL_KEY` in `/etc/collab-server.env` and restart. It works like
+the Pixel Lab token: only the server has it, and empty means off. Art and
+sound are independent; either key can be set alone.
+
+The same ledger records sound, music and voices (kinds `sound`, `music`,
+`voice`). fal.ai doesn't report what a request cost, so these entries
+hold the price from fal's model pages for what was asked: $0.0018 a
+second of sound effect, $0.0002 a second of music, $0.02 per 1000
+characters spoken. Check fal.ai's billing page for the real total.
+
 ## 5. Check it
 
 ```sh

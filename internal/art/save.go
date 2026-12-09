@@ -21,7 +21,16 @@ var Folder = map[string]string{
 	"character": "characters",
 	"animate":   "animations",
 	"tileset":   "tilesets",
+	"sound":     "sounds",
+	"music":     "music",
+	"voice":     "voices",
 }
+
+// Audio reports whether kind is sound rather than pictures.
+func Audio(kind string) bool { return kind == "sound" || kind == "music" || kind == "voice" }
+
+// AudioExts are the sound files the app handles, as Godot imports them.
+var AudioExts = []string{".wav", ".ogg", ".mp3"}
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,59}$`)
 
@@ -88,7 +97,11 @@ func SaveTo(dir string, rec Record, res *Result) error {
 	rename := map[string]string{}
 	rec.Files = nil
 	for i, im := range res.Images {
-		f := names[i] + ".png"
+		ext := im.Ext
+		if ext == "" {
+			ext = "png"
+		}
+		f := names[i] + "." + ext
 		if err := os.WriteFile(filepath.Join(tmp, f), im.PNG, 0o644); err != nil {
 			return err
 		}

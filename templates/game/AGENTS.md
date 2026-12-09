@@ -320,7 +320,7 @@ CREDITS.md         where every outside asset came from
 scenes/            .tscn files, grouped by feature (scenes/player/, scenes/ui/)
 scripts/           .gd files not attached to a single scene
 assets/art/        sprites, textures, models
-assets/generated/  art made with "$COLLAB_APP" asset (see "Making art")
+assets/generated/  art and sound made with "$COLLAB_APP" asset (see "Making art")
 assets/audio/      music and sound effects
 assets/fonts/
 addons/            third-party plugins, unmodified
@@ -413,7 +413,7 @@ It saves everything under `assets/generated/<kind>/<name>/`, with an
 - `--ref`, `--from` and `unzoom` take existing art. Art bigger than 256
   pixels a side is usually upscaled pixel art, and the launcher shrinks it
   to true size first.
-- It waits until the art is ready, printing "still drawing..." meanwhile:
+- It waits until the art is ready, printing "still working..." meanwhile:
   seconds for an image, often a few minutes for characters, animations and
   tilesets. Tell the person it's on its way.
 - Exit code 2 means art is off or the studio is out of credits. Say so in
@@ -445,6 +445,35 @@ When to use it:
   binary asset: lock its files first, as above.
 - Commit generated files with the work that uses them. Don't add them to
   `CREDITS.md`: `asset.json` is their record.
+
+### Making sound
+
+The launcher can also make sound effects, music and spoken lines with
+fal.ai, paid for by the studio, saved the same way under
+`assets/generated/sounds/`, `music/` and `voices/`:
+
+```sh
+"$COLLAB_APP" asset sound <name> "a short bright coin pickup chime" [--seconds 2]
+"$COLLAB_APP" asset music <name> "calm chiptune for a forest level, loops" [--seconds 60] [--vocals]
+"$COLLAB_APP" asset voice <name> "You shall not pass!" [--voice am_onyx] [--speed 1]
+```
+
+- Each makes one file named after it (`sounds/coin/coin.wav`). Play it
+  with an `AudioStreamPlayer` (or `AudioStreamPlayer2D` for sounds that
+  come from a place); for music, turn on looping in the file's import
+  settings.
+- `sound` is 0.5 to 30 seconds; keep effects short (under 2 seconds for
+  jumps, hits and pickups). `music` is 5 to 180 seconds and instrumental
+  unless `--vocals`, which sings made-up lyrics. `voice` reads up to 2000
+  characters; voices starting `af_` are women, `am_` men (`af_heart`,
+  `af_bella`, `am_adam`, `am_onyx`, `am_puck`, ...).
+- Describe sound plainly: what makes it, how it feels, how long ("a heavy
+  wooden door creaking open slowly"). For music give genre, mood,
+  instruments and tempo, and say it should loop.
+- The same rules as art apply: only when asked, ask before making more
+  than a handful, match the game's style (add a **Sound** line to
+  `GAME.md` once settled), and exit code 2 means sound is off or out of
+  credits: say so once and carry on without it.
 
 ## Never commit
 

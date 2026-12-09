@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,7 +17,8 @@ import (
 )
 
 // SpendEntry is one charge in the spend ledger: who generated what, and
-// what Pixel Lab billed for it. Only the server admin reads these.
+// what Pixel Lab billed for it. The server admin reads all of them; each
+// member reads their own on their profile (GET /api/assets/mine).
 type SpendEntry struct {
 	Time        time.Time `json:"time"`
 	Member      string    `json:"member"`
@@ -66,6 +69,53 @@ func (l *Ledger) Add(e SpendEntry) error {
 		return err
 	}
 	return f.Close()
+}
+
+// ForMember returns one member's entries, oldest first: what their
+// profile shows them of their own spending.
+func (l *Ledger) ForMember(member string) ([]SpendEntry, error) {
+	l.mu.Lock()
+	all, _, err := ReadLedger(l.path)
+	l.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	var out []SpendEntry
+	for _, e := range all {
+		if e.Member == member {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// Charge is one of a member's own ledger entries, as their profile shows it.
+type Charge struct {
+	Time        time.Time `json:"time"`
+	Kind        string    `json:"kind"`
+	Game        string    `json:"game,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Status      string    `json:"status"`
+	USD         *float64  `json:"usd,omitempty"`
+	Generations *float64  `json:"generations,omitempty"`
+}
+
+// handleMine lists the caller's own generations and what each cost.
+func (a *Assets) handleMine(w http.ResponseWriter, r *http.Request, member string) {
+	entries, err := a.Ledger.ForMember(member)
+	if err != nil {
+		log.Printf("assets: reading the ledger for %q: %v", member, err)
+		writeError(w, http.StatusInternalServerError, "could not read the spending record")
+		return
+	}
+	out := make([]Charge, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, Charge{
+			Time: e.Time, Kind: e.Kind, Game: e.Game, Description: e.Description,
+			Status: e.Status, USD: e.USD, Generations: e.Generations,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"charges": out})
 }
 
 // ReadLedger returns every entry in the file at path, oldest first. A

@@ -8,7 +8,11 @@
     { id: 'character', label: 'Character', folder: 'assets/art/characters' },
     { id: 'animate', label: 'Animation', folder: 'assets/art/animations' },
     { id: 'tileset', label: 'Tileset', folder: 'assets/art/tiles' },
+    { id: 'sound', label: 'Sound', folder: 'assets/audio/sfx', audio: true },
+    { id: 'music', label: 'Music', folder: 'assets/audio/music', audio: true },
+    { id: 'voice', label: 'Voice', folder: 'assets/audio/voices', audio: true },
   ]
+  const isAudio = (k) => !!KINDS.find((x) => x.id === k)?.audio
   const kindLabel = (k) => KINDS.find((x) => x.id === k)?.label ?? k
   const VIEWS = [
     { id: '', label: 'Any' },
@@ -17,7 +21,15 @@
     { id: 'high-top-down', label: 'High top-down' },
   ]
 
-  let enabled = $state(null) // null while asking
+  let features = $state(null) // what the server can make; null while asking
+  const enabled = $derived(features === null ? null : features.art || features.sound)
+  const kinds = $derived(KINDS.filter((k) => !features || (k.audio ? features.sound : features.art)))
+  let seconds = $state(2) // sound and music length
+  let vocals = $state(false)
+  let voice = $state('af_heart')
+  let speed = $state(1)
+  let soundURL = $state('') // the selected sound, loaded to play
+  let soundFor = '' // which file soundURL is
   let items = $state([])
   let message = $state('')
   let now = $state(Date.now())
@@ -52,7 +64,7 @@
 
   // every picture made so far, to start a character or animation from
   const allPics = $derived(
-    items.flatMap((i) => (i.status === 'ready' || i.status === 'ingame' ? (i.pics ?? []).map((p) => ({ ...p, label: `${i.name} · ${p.name}` })) : []))
+    items.flatMap((i) => (i.status === 'ready' || i.status === 'ingame' ? (i.pics ?? []).filter((p) => !p.audio).map((p) => ({ ...p, label: `${i.name} · ${p.name}` })) : []))
   )
 
   const canGenerate = $derived(
@@ -65,9 +77,12 @@
   onMount(() => {
     refresh()
     api()
-      .ArtEnabled()
-      .then((on) => (enabled = on))
-      .catch((e) => ((enabled = false), (message = errText(e))))
+      .ArtFeatures()
+      .then((f) => {
+        features = f
+        if (!kinds.some((k) => k.id === kind) && kinds.length) pickKind(kinds[0].id)
+      })
+      .catch((e) => ((features = { art: false, sound: false, voices: [] }), (message = errText(e))))
     const off = window.runtime?.EventsOn?.('art:changed', refresh)
     const tick = setInterval(() => ((now = Date.now()), (frame += 1)), 150)
     return () => {
@@ -105,7 +120,11 @@
         upper,
         transition,
         tile,
-        view: kind === 'animate' ? '' : view,
+        view: kind === 'animate' || isAudio(kind) ? '' : view,
+        seconds,
+        vocals,
+        voice,
+        speed,
       })
       name = ''
       await refresh()
@@ -118,6 +137,8 @@
   }
 
   function pickKind(k) {
+    if (k === 'sound' && kind !== 'sound') seconds = 2
+    if (k === 'music' && kind !== 'music') seconds = 60
     kind = k
     if (k === 'image' && size > 128) size = 32
     if (k === 'character' && size < 32) size = 64
@@ -222,6 +243,10 @@
     if (it.kind === 'character') size = s.size ?? 64
     if (s.no_background !== undefined) noBackground = !!s.no_background
     best = !!s.best
+    if (s.seconds) seconds = s.seconds
+    vocals = !!s.vocals
+    if (s.voice) voice = s.voice
+    if (s.speed) speed = s.speed
     name = ''
   }
 
@@ -233,7 +258,7 @@
 
   const statusText = (it) =>
     ({
-      drawing: `Drawing · ${ago(Date.parse(it.started), now).replace(' ago', '')}`,
+      drawing: `${isAudio(it.kind) ? 'Making' : 'Drawing'} · ${ago(Date.parse(it.started), now).replace(' ago', '')}`,
       ready: it.addedTo?.length ? 'Added' : 'Ready',
       failed: 'Failed',
       ingame: 'In the game',
@@ -242,14 +267,32 @@
   const refLabel = $derived(
     allPics.find((p) => p.path === reference)?.label ?? (reference ? reference.split(/[\\/]/).pop() : '')
   )
+  // af_bella -> Bella (woman)
+  const voiceLabel = (v) => `${v.slice(3, 4).toUpperCase()}${v.slice(4)} (${v.startsWith('af_') ? 'woman' : 'man'})`
   const isAnimation = (it) => it.kind === 'animate' && it.pics?.length > 1
+
+  // load the selected sound to play; music is megabytes, so only on demand
+  $effect(() => {
+    const pic = selected?.pics?.find((p) => p.audio)
+    const key = pic ? pic.path : ''
+    if (key === soundFor) return
+    soundFor = key
+    soundURL = ''
+    if (!pic) return
+    api()
+      .ArtSound(pic.path)
+      .then((u) => {
+        if (soundFor === key) soundURL = u
+      })
+      .catch((e) => (message = errText(e)))
+  })
 </script>
 
 <div class="art">
   <aside>
     <div class="form">
       <div class="kinds" role="radiogroup" aria-label="What to make">
-        {#each KINDS as k (k.id)}
+        {#each kinds as k (k.id)}
           <button role="radio" aria-checked={kind === k.id} class:on={kind === k.id} onclick={() => pickKind(k.id)}>{k.label}</button>
         {/each}
       </div>
@@ -260,11 +303,11 @@
         <label>In between (optional)<input bind:value={transition} placeholder="e.g. foam and wet sand" /></label>
       {:else}
         <label>
-          {kind === 'animate' ? 'What happens' : 'Describe it'}
+          {kind === 'animate' ? 'What happens' : kind === 'voice' ? 'What to say' : kind === 'music' ? 'Style and mood' : 'Describe it'}
           <textarea
             rows="3"
             bind:value={description}
-            placeholder={kind === 'animate' ? 'e.g. walks to the right' : kind === 'character' ? 'e.g. a small knight with a blue cape' : 'e.g. a red potion bottle'}
+            placeholder={{ animate: 'e.g. walks to the right', character: 'e.g. a small knight with a blue cape', sound: 'e.g. a short bright coin pickup chime', music: 'e.g. calm chiptune for a forest level, loops', voice: 'e.g. You shall not pass!' }[kind] ?? 'e.g. a red potion bottle'}
             onkeydown={(e) => (e.ctrlKey || e.metaKey) && e.key === 'Enter' && generate()}
           ></textarea>
         </label>
@@ -288,6 +331,31 @@
         </div>
       {/if}
 
+      {#if kind === 'sound' || kind === 'music'}
+        <div class="grid">
+          <label>Length
+            <select bind:value={seconds}>
+              {#each kind === 'sound' ? [0.5, 1, 2, 3, 5, 10, 20, 30] : [15, 30, 60, 90, 120, 180] as s}<option value={s}>{s} s</option>{/each}
+            </select>
+          </label>
+        </div>
+        {#if kind === 'music'}
+          <label class="check"><input type="checkbox" bind:checked={vocals} /> Singing (made-up lyrics)</label>
+        {/if}
+      {:else if kind === 'voice'}
+        <div class="grid">
+          <label>Voice
+            <select bind:value={voice}>
+              {#each features?.voices ?? ['af_heart'] as v}<option value={v}>{voiceLabel(v)}</option>{/each}
+            </select>
+          </label>
+          <label>Speed
+            <select bind:value={speed}>
+              {#each [0.75, 0.9, 1, 1.1, 1.25, 1.5] as s}<option value={s}>{s}×</option>{/each}
+            </select>
+          </label>
+        </div>
+      {:else}
       <div class="grid">
         {#if kind === 'image'}
           <label>Size
@@ -328,6 +396,7 @@
           </label>
         {/if}
       </div>
+      {/if}
 
       {#if kind === 'image'}
         <label class="check"><input type="checkbox" bind:checked={noBackground} /> Transparent background</label>
@@ -363,7 +432,7 @@
         {#if selected.description}<p class="desc">{selected.editOf ? `Change: ${selected.description}` : selected.description}</p>{/if}
 
         {#if selected.status === 'drawing'}
-          <div class="drawing"><span class="spinner"></span> Drawing… you can keep working; it carries on in the background.</div>
+          <div class="drawing"><span class="spinner"></span> {isAudio(selected.kind) ? 'Making' : 'Drawing'}… you can keep working; it carries on in the background.</div>
         {:else if selected.status === 'failed'}
           <p class="error">{selected.error}</p>
         {/if}
@@ -374,7 +443,17 @@
           </div>
         {/if}
 
-        {#if selected.pics?.length}
+        {#if isAudio(selected.kind) && selected.pics?.length}
+          <div class="player">
+            {#if soundURL}
+              <!-- svelte-ignore a11y_media_has_caption -->
+              <audio controls src={soundURL}></audio>
+            {:else}
+              <span class="spinner"></span>
+            {/if}
+            <span class="sub">{selected.pics[0].name}</span>
+          </div>
+        {:else if selected.pics?.length}
           <div class="pics" class:many={selected.pics.length > 1}>
             {#each selected.pics as p (p.name)}
               <figure>
@@ -393,7 +472,7 @@
           </div>
         {/if}
 
-        {#if (selected.status === 'ready' || selected.status === 'ingame') && selected.pics?.length}
+        {#if (selected.status === 'ready' || selected.status === 'ingame') && selected.pics?.length && !isAudio(selected.kind)}
           <section class="add">
             <h2>Change it</h2>
             <textarea rows="2" bind:value={change} aria-label="What to change" placeholder="e.g. make the cape blue, give it a sword"></textarea>
@@ -419,7 +498,7 @@
               <button class="btn primary" onclick={addToGame} disabled={adding || !addName.trim()}>{adding ? 'Adding...' : overwrite ? 'Replace' : 'Add'}</button>
             </div>
             <p class="sub">
-              Goes in as {addFolder || '(the game folder)'}/{addName || 'name'}{selected.pics.length > 1 ? '/' : '.png'}
+              Goes in as {addFolder || '(the game folder)'}/{addName || 'name'}{selected.pics.length > 1 ? '/' : '.' + selected.pics[0].name.split('.').pop()}
               {#if /already exists/.test(message)}
                 · <label class="check inline"><input type="checkbox" bind:checked={overwrite} /> Replace what's there</label>
               {/if}
@@ -446,7 +525,15 @@
         {#each items as it (it.id)}
           <button class="tile" onclick={() => select(it.id)}>
             <span class="thumb">
-              {#if it.pics?.length}
+              {#if isAudio(it.kind) && it.pics?.length}
+                <svg class="note" width="40" height="40" viewBox="0 0 24 24" aria-hidden="true">
+                  {#if it.kind === 'voice'}
+                    <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4" fill="none" stroke="currentColor" stroke-width="1.6" />
+                  {:else}
+                    <path d="M9 18V6l11-2v12M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zm11-2a3 3 0 1 1-3-3 3 3 0 0 1 3 3z" fill="none" stroke="currentColor" stroke-width="1.6" />
+                  {/if}
+                </svg>
+              {:else if it.pics?.length}
                 <img class="pixel" src={(isAnimation(it) ? it.pics[frame % it.pics.length] : it.pics.find((p) => p.name === 'south.png') ?? it.pics[0]).url} alt="" />
               {:else if it.status === 'drawing'}
                 <span class="spinner"></span>
@@ -458,7 +545,7 @@
             <span class="tmeta" class:warn={it.status === 'failed'} class:live={it.status === 'drawing'}>{kindLabel(it.kind)} · {statusText(it)}</span>
           </button>
         {:else}
-          <p class="empty">{enabled === false ? 'Art generation is off on the studio server.' : 'Nothing made yet. Describe something on the left and press Generate.'}</p>
+          <p class="empty">{enabled === false ? 'Art and sound generation are off on the studio server.' : 'Nothing made yet. Describe something on the left and press Generate.'}</p>
         {/each}
       </div>
     {/if}
@@ -493,6 +580,22 @@
     grid-template-columns: repeat(4, 1fr);
     padding: 3px;
     background: var(--bg);
+  }
+
+  .player {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 20px;
+    max-width: 560px;
+  }
+
+  .player audio {
+    width: 100%;
+  }
+
+  .note {
+    color: var(--soft);
   }
 
   .kinds button {

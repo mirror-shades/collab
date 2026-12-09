@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"collab/internal/fal"
 	"collab/internal/pixellab"
 )
 
@@ -29,7 +30,8 @@ type MemberAuth interface {
 // behalf of members. The Pixel Lab token stays here; members prove who
 // they are with the forge token the app already has.
 type Assets struct {
-	PL     *pixellab.Client
+	PL     *pixellab.Client // nil: no art
+	Fal    *fal.Client      // nil: no sound, music or voices
 	Auth   MemberAuth
 	Jobs   *AssetJobStore
 	Ledger *Ledger
@@ -66,14 +68,21 @@ func NewAssets(pl *pixellab.Client, auth MemberAuth, jobs *AssetJobStore, ledger
 }
 
 func (a *Assets) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/assets/jobs/{id}", a.member(a.handleJob))
+	mux.HandleFunc("DELETE /api/assets/jobs/{id}", a.member(a.handleCancel))
+	mux.HandleFunc("GET /api/assets/mine", a.member(a.handleMine))
+	if a.Fal != nil {
+		a.soundRoutes(mux)
+	}
+	if a.PL == nil {
+		return
+	}
 	mux.HandleFunc("POST /api/assets/image", a.member(a.handleImage))
 	mux.HandleFunc("POST /api/assets/character", a.member(a.handleCharacter))
 	mux.HandleFunc("POST /api/assets/animate", a.member(a.handleAnimate))
 	mux.HandleFunc("POST /api/assets/tileset", a.member(a.handleTileset))
 	mux.HandleFunc("POST /api/assets/unzoom", a.member(a.handleUnzoom))
 	mux.HandleFunc("POST /api/assets/edit", a.member(a.handleEdit))
-	mux.HandleFunc("GET /api/assets/jobs/{id}", a.member(a.handleJob))
-	mux.HandleFunc("DELETE /api/assets/jobs/{id}", a.member(a.handleCancel))
 }
 
 type memberHandler func(w http.ResponseWriter, r *http.Request, member string)
@@ -144,7 +153,8 @@ func (c *common) check(needDescription bool) string {
 // AssetImage is one generated file in a response; PNG is base64 in JSON.
 type AssetImage struct {
 	Name string `json:"name"`
-	PNG  []byte `json:"png"`
+	PNG  []byte `json:"png"`           // the file: a PNG unless Ext says otherwise
+	Ext  string `json:"ext,omitempty"` // wav, mp3, ...
 }
 
 // AssetResult is what every endpoint and job poll answers.
@@ -454,6 +464,18 @@ func (a *Assets) handleJob(w http.ResponseWriter, r *http.Request, member string
 	if !ok {
 		return
 	}
+	if job.Model != "" {
+		if a.Fal == nil {
+			writeError(w, http.StatusNotFound, "sound is off on this server")
+			return
+		}
+		a.falJob(w, r, job)
+		return
+	}
+	if a.PL == nil {
+		writeError(w, http.StatusNotFound, "art is off on this server")
+		return
+	}
 	pj, err := a.PL.Job(r.Context(), job.ID)
 	if err != nil {
 		writePixelLabError(w, job.Kind, err)
@@ -485,6 +507,19 @@ func (a *Assets) handleJob(w http.ResponseWriter, r *http.Request, member string
 func (a *Assets) handleCancel(w http.ResponseWriter, r *http.Request, member string) {
 	job, ok := a.ownJob(w, r, member)
 	if !ok {
+		return
+	}
+	if job.Model != "" && a.Fal != nil {
+		// fal stops only queued requests; a running one finishes and is
+		// settled by the sweep
+		if err := a.Fal.Cancel(r.Context(), job.Model, job.ID); err != nil && fal.StatusOf(err) != http.StatusBadRequest {
+			log.Printf("assets: cancelling fal job %s: %v", job.ID, err)
+		}
+		writeJSON(w, http.StatusOK, AssetResult{Job: job.ID, Status: "cancelled"})
+		return
+	}
+	if a.PL == nil {
+		writeError(w, http.StatusNotFound, "art is off on this server")
 		return
 	}
 	if err := a.PL.CancelJob(r.Context(), job.ID); err != nil && pixellab.StatusOf(err) != http.StatusConflict {
@@ -590,6 +625,13 @@ func (a *Assets) Sweep(ctx context.Context, every time.Duration) {
 // SweepOnce checks every unsettled job once.
 func (a *Assets) SweepOnce(ctx context.Context) {
 	for _, job := range a.Jobs.Unsettled() {
+		if job.Model != "" {
+			a.sweepFal(ctx, job)
+			continue
+		}
+		if a.PL == nil {
+			continue
+		}
 		pj, err := a.PL.Job(ctx, job.ID)
 		switch {
 		case err == nil && pj.Done():
@@ -600,6 +642,22 @@ func (a *Assets) SweepOnce(ctx context.Context) {
 		case err != nil:
 			log.Printf("assets: sweep: job %s: %v", job.ID, err)
 		}
+	}
+}
+
+// sweepFal settles a fal job nobody polled to the end.
+func (a *Assets) sweepFal(ctx context.Context, job AssetJob) {
+	if a.Fal == nil {
+		return
+	}
+	st, err := a.Fal.Status(ctx, job.Model, job.ID)
+	switch {
+	case err == nil && st.Done():
+		a.settleFal(job, st.Status, st.Error)
+	case a.clock().Sub(job.Started) > a.UnsettledAfter:
+		a.settleFal(job, "", "")
+	case err != nil:
+		log.Printf("assets: sweep: fal job %s: %v", job.ID, err)
 	}
 }
 

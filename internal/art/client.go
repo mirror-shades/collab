@@ -23,12 +23,26 @@ import (
 var ErrOff = errors.New("art generation isn't set up on the studio server; ask whoever runs it")
 
 // ErrNoCredits means the studio's Pixel Lab account is empty.
-var ErrNoCredits = errors.New("the studio is out of Pixel Lab credits; ask whoever runs the server")
+var ErrNoCredits error = creditsError("the studio is out of Pixel Lab credits; ask whoever runs the server")
+
+// NoCredits reports either account being empty.
+func NoCredits(err error) bool { return errors.Is(err, errCredits) }
+
+// errNoFalCredits is ErrNoCredits for sound.
+var errNoFalCredits error = creditsError("the studio is out of fal.ai credits; ask whoever runs the server")
+
+var errCredits = errors.New("out of credits")
+
+type creditsError string
+
+func (e creditsError) Error() string { return string(e) }
+func (e creditsError) Unwrap() error { return errCredits }
 
 // Image is one generated file.
 type Image struct {
 	Name string `json:"name"`
-	PNG  []byte `json:"png"`
+	PNG  []byte `json:"png"`           // the file: a PNG unless Ext says otherwise
+	Ext  string `json:"ext,omitempty"` // wav, mp3, ...
 }
 
 // Result is the server's answer to a request or a poll.
@@ -79,6 +93,20 @@ func (c *Client) Enabled(ctx context.Context) (bool, error) {
 	return out.Enabled, err
 }
 
+// Features says what the studio server can make: art (Pixel Lab) and
+// sound (fal.ai: sound effects, music, voices).
+func (c *Client) Features(ctx context.Context) (art, sound bool, err error) {
+	var out struct {
+		Enabled bool `json:"enabled"`
+		Sound   bool `json:"sound"`
+	}
+	err = c.do(ctx, http.MethodGet, "/api/assets/status", nil, &out)
+	if errors.Is(err, ErrOff) {
+		return false, false, nil
+	}
+	return out.Enabled, out.Sound, err
+}
+
 // Start asks for kind (image, character, animate, tileset, unzoom). A
 // quick image comes back completed; everything else comes back processing.
 func (c *Client) Start(ctx context.Context, kind string, req any) (*Result, error) {
@@ -95,6 +123,28 @@ func (c *Client) Poll(ctx context.Context, job string) (*Result, error) {
 // Cancel stops a job.
 func (c *Client) Cancel(ctx context.Context, job string) error {
 	return c.do(ctx, http.MethodDelete, "/api/assets/jobs/"+url.PathEscape(job), nil, nil)
+}
+
+// Charge is one generation the member asked for and what it cost: USD,
+// subscription generations, or both (Pixel Lab bills either way).
+type Charge struct {
+	Time        time.Time `json:"time"`
+	Kind        string    `json:"kind"`
+	Game        string    `json:"game,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Status      string    `json:"status"`
+	USD         *float64  `json:"usd,omitempty"`
+	Generations *float64  `json:"generations,omitempty"`
+}
+
+// Mine lists the member's own generations, oldest first. ErrOff means the
+// server keeps no record for members (no generation, or an older server).
+func (c *Client) Mine(ctx context.Context) ([]Charge, error) {
+	var out struct {
+		Charges []Charge `json:"charges"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/assets/mine", nil, &out)
+	return out.Charges, err
 }
 
 // Wait polls res's job until it ends, calling progress now and then. A
@@ -185,6 +235,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 				return ErrOff
 			}
 		case http.StatusPaymentRequired:
+			if strings.Contains(e.Error, "fal.ai") {
+				return errNoFalCredits
+			}
 			return ErrNoCredits
 		case http.StatusUnauthorized:
 			return fmt.Errorf("the studio server didn't accept your sign-in; reopen collab so it can refresh it")

@@ -17,6 +17,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"collab/internal/fal"
 	"collab/internal/pixellab"
 	"collab/internal/server"
 )
@@ -55,6 +56,7 @@ Environment (flags win):
   COLLAB_ORG           forge organization that holds the games (default games)
   FORGE_ADMIN_TOKEN    forge admin token
   PIXELLAB_TOKEN       the studio's Pixel Lab API token; art is off without it
+  FAL_KEY              the studio's fal.ai API key; sound, music and voices are off without it
 `)
 }
 
@@ -74,6 +76,7 @@ func serve(args []string) {
 	org := fs.String("org", env("COLLAB_ORG", "games"), "forge organization that holds every game")
 	adminToken := fs.String("admin-token", env("FORGE_ADMIN_TOKEN", ""), "forge admin token")
 	pixellabToken := fs.String("pixellab-token", env("PIXELLAB_TOKEN", ""), "the studio's Pixel Lab API token")
+	falKey := fs.String("fal-key", env("FAL_KEY", ""), "the studio's fal.ai API key")
 	fs.Parse(args)
 
 	if *adminToken == "" {
@@ -103,7 +106,7 @@ func serve(args []string) {
 		server.NewLimiter(10, 10*time.Minute),
 	)
 
-	if *pixellabToken != "" {
+	if *pixellabToken != "" || *falKey != "" {
 		jobs, err := server.OpenAssetJobs(filepath.Join(*dataDir, "asset-jobs.json"))
 		if err != nil {
 			log.Fatal(err)
@@ -112,11 +115,24 @@ func serve(args []string) {
 		if err != nil {
 			log.Fatal(err)
 		}
-		s.Assets = server.NewAssets(pixellab.New(*pixellabToken), forge, jobs, ledger)
+		var pl *pixellab.Client
+		if *pixellabToken != "" {
+			pl = pixellab.New(*pixellabToken)
+			log.Printf("art generation on")
+		} else {
+			log.Printf("art generation off: no PIXELLAB_TOKEN")
+		}
+		s.Assets = server.NewAssets(pl, forge, jobs, ledger)
+		if *falKey != "" {
+			s.Assets.Fal = fal.New(*falKey)
+			log.Printf("sound, music and voices on")
+		} else {
+			log.Printf("sound, music and voices off: no FAL_KEY")
+		}
 		go s.Assets.Sweep(context.Background(), 5*time.Minute)
-		log.Printf("art generation on; spending is recorded in %s", filepath.Join(*dataDir, "spend.jsonl"))
+		log.Printf("spending is recorded in %s", filepath.Join(*dataDir, "spend.jsonl"))
 	} else {
-		log.Printf("art generation off: no PIXELLAB_TOKEN")
+		log.Printf("art and sound generation off: no PIXELLAB_TOKEN or FAL_KEY")
 	}
 
 	srv := &http.Server{

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"collab/internal/art"
+	"collab/internal/fal"
 )
 
 // The Art tab: make pixel art with the studio's Pixel Lab account, look
@@ -56,13 +58,21 @@ type ArtRequest struct {
 	Tile       int    `json:"tile"`
 	// image, character, tileset
 	View string `json:"view"`
+	// sound, music
+	Seconds float64 `json:"seconds"`
+	// music
+	Vocals bool `json:"vocals"`
+	// voice: who says it, how fast
+	Voice string  `json:"voice"`
+	Speed float64 `json:"speed"`
 }
 
 // ArtPic is one picture of an ArtItem.
 type ArtPic struct {
-	Name string `json:"name"` // file name
-	Path string `json:"path"` // where it is: inside the game, or the staging copy
-	URL  string `json:"url"`  // data: URL for the window
+	Name  string `json:"name"`            // file name
+	Path  string `json:"path"`            // where it is: inside the game, or the staging copy
+	URL   string `json:"url"`             // data: URL for the window; empty for sound (ArtSound)
+	Audio bool   `json:"audio,omitempty"` // a sound file, not a picture
 }
 
 // ArtItem is one generation, or a piece of generated art already in the
@@ -118,6 +128,51 @@ func (a *App) artNotify() {
 	}
 }
 
+// ArtFeatures says what the studio server can make.
+type ArtFeatures struct {
+	Art    bool     `json:"art"`    // pictures, characters, animations, tilesets
+	Sound  bool     `json:"sound"`  // sound effects, music, voices
+	Voices []string `json:"voices"` // for the voice form
+}
+
+// ArtFeatures asks the studio server what it can make.
+func (a *App) ArtFeatures() (ArtFeatures, error) {
+	f := ArtFeatures{Voices: fal.Voices}
+	c, err := a.artClient()
+	if err != nil {
+		return f, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	f.Art, f.Sound, err = c.Features(ctx)
+	return f, err
+}
+
+// ArtSound returns a sound file of the tab's as a data: URL to play.
+// path is an ArtPic's: inside the game, or in its .collab/art staging.
+func (a *App) ArtSound(path string) (string, error) {
+	game, err := a.artGame()
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(game, filepath.FromSlash(path))
+	}
+	if !art.Inside(game, path) {
+		return "", fmt.Errorf("that file is outside the game")
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if !slices.Contains(art.AudioExts, ext) {
+		return "", fmt.Errorf("not a sound file")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	mime := map[string]string{".wav": "audio/wav", ".ogg": "audio/ogg", ".mp3": "audio/mpeg"}[ext]
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b), nil
+}
+
 // ArtEnabled says whether the studio server can make art.
 func (a *App) ArtEnabled() (bool, error) {
 	c, err := a.artClient()
@@ -168,6 +223,9 @@ func (a *App) artBody(ctx context.Context, c *art.Client, game string, r *ArtReq
 		}
 		r.Description = r.Lower + " / " + r.Upper
 	} else if r.Description == "" {
+		if r.Kind == "voice" {
+			return nil, nil, fmt.Errorf("write the line to say")
+		}
 		return nil, nil, fmt.Errorf("describe what to make")
 	}
 	r.Name = strings.TrimSpace(strings.ToLower(r.Name))
@@ -247,6 +305,27 @@ func (a *App) artBody(ctx context.Context, c *art.Client, game string, r *ArtReq
 		}
 		body["first_frame"], body["frames"] = b, r.Frames
 		settings["from"], settings["frames"] = r.Reference, r.Frames
+	case "sound":
+		if r.Seconds == 0 {
+			r.Seconds = 2
+		}
+		body["seconds"] = r.Seconds
+		settings["seconds"] = r.Seconds
+	case "music":
+		if r.Seconds == 0 {
+			r.Seconds = 60
+		}
+		body["seconds"], body["vocals"] = r.Seconds, r.Vocals
+		settings["seconds"], settings["vocals"] = r.Seconds, r.Vocals
+	case "voice":
+		if r.Voice == "" {
+			r.Voice = fal.Voices[0]
+		}
+		if r.Speed == 0 {
+			r.Speed = 1
+		}
+		body["voice"], body["speed"] = r.Voice, r.Speed
+		settings["voice"], settings["speed"] = r.Voice, r.Speed
 	case "tileset":
 		if r.Tile == 0 {
 			r.Tile = 16
@@ -361,6 +440,9 @@ func (a *App) artRun(game string, c *art.Client, item ArtItem, body map[string]a
 		if item.EditOf != "" {
 			art.NameEdited(res, item.Names)
 		}
+		if art.Audio(item.Kind) && len(res.Images) == 1 {
+			res.Images[0].Name = item.Name // jump.wav, not sound.wav
+		}
 		rec := art.Record{
 			Kind: item.Kind, Name: item.Name, Description: item.Description, Settings: item.Settings,
 			Command: []string{"collab Art tab"}, By: item.By, Created: time.Now().UTC().Truncate(time.Second), Job: res.Job,
@@ -402,6 +484,9 @@ func (a *App) ArtEdit(id, change, name string) (ArtItem, error) {
 	}
 	if src == nil || len(src.Pics) == 0 {
 		return ArtItem{}, fmt.Errorf("that art is gone, or has no pictures yet")
+	}
+	if art.Audio(src.Kind) {
+		return ArtItem{}, fmt.Errorf("sound can't be edited; make it again with a changed description")
 	}
 	var pics []art.Picture
 	for _, p := range src.Pics {
@@ -577,14 +662,20 @@ func artPics(dir, rel string) []ArtPic {
 	}
 	var pics []ArtPic
 	for _, e := range entries {
-		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".png") {
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		audio := slices.Contains(art.AudioExts, ext)
+		if e.IsDir() || ext != ".png" && !audio {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil || len(b) > 4<<20 {
-			continue
+		p := ArtPic{Name: e.Name(), Audio: audio}
+		if !audio {
+			// sound is fetched when played (ArtSound): music is megabytes
+			b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil || len(b) > 4<<20 {
+				continue
+			}
+			p.URL = "data:image/png;base64," + base64.StdEncoding.EncodeToString(b)
 		}
-		p := ArtPic{Name: e.Name(), URL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(b)}
 		if rel != "" {
 			p.Path = rel + "/" + e.Name()
 		} else {
@@ -697,13 +788,13 @@ func (a *App) ArtAdd(id, folder, name string, overwrite bool) (string, error) {
 	src := filepath.Join(artStaging(game), id, "files")
 	pngs := artPics(src, "")
 	if len(pngs) == 0 {
-		return "", fmt.Errorf("it has no pictures")
+		return "", fmt.Errorf("it has nothing to add")
 	}
 	dest := filepath.Join(game, filepath.FromSlash(rel))
 
 	var where string
 	if len(pngs) == 1 {
-		target := filepath.Join(dest, name+".png")
+		target := filepath.Join(dest, name+strings.ToLower(filepath.Ext(pngs[0].Name)))
 		if _, err := os.Stat(target); err == nil && !overwrite {
 			return "", fmt.Errorf("%s already exists", filepath.ToSlash(relTo(game, target)))
 		}

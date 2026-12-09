@@ -8,6 +8,15 @@ against the live Pixel Lab API. The Assets panel under "Later" is not built.
 Decided (2026-12-09): one studio Pixel Lab token, held by collab-server.
 Friends never get or enter a Pixel Lab token.
 
+Sound (2026-12-09): sound effects, music and voices come from fal.ai the
+same way: one studio `FAL_KEY` on collab-server (`internal/fal`,
+`internal/server/sounds.go`), the routes `/api/assets/sound`, `music` and
+`voice`, the same job store and spend ledger, and `collab asset sound |
+music | voice` plus Sound, Music and Voice in the Art tab. Models:
+Sonilo v1.1 sound effects, ACE-Step music, Kokoro voices. fal.ai reports
+no cost per request, so the ledger records each model's list price for
+what was asked. Not yet tried against the live fal.ai API.
+
 ## Goal
 
 A friend asks their assistant for "a knight that can walk in eight
@@ -157,7 +166,7 @@ it works with or without `COLLAB_TASK`.
 
 Behaviour:
 
-- Blocks until done, printing a line every ~10 s ("still drawing… 40s"),
+- Blocks until done, printing a line every ~10 s ("still working… 40s"),
   so the assistant gets one result. Ctrl-C cancels the job.
 - Writes to `assets/generated/<kind>/<name>/`: the PNGs (frames numbered,
   characters by direction: `south.png`, `south-east.png`, …) plus

@@ -24,6 +24,7 @@ type AssetJob struct {
 	CharacterID string          `json:"character_id,omitempty"`
 	TilesetID   string          `json:"tileset_id,omitempty"`
 	Usage       *pixellab.Usage `json:"usage,omitempty"` // as quoted when it started
+	Model       string          `json:"model,omitempty"` // a fal.ai job: its model
 	Settled     bool            `json:"settled,omitempty"`
 }
 

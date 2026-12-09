@@ -176,6 +176,57 @@ func (c *Client) CurrentUser() (*User, error) {
 	return &u, nil
 }
 
+// MyPull is a pull request the token's account opened: one SUBMIT.
+type MyPull struct {
+	Number      int       `json:"number"`
+	Title       string    `json:"title"`
+	URL         string    `json:"html_url"`
+	State       string    `json:"state"`
+	Created     time.Time `json:"created_at"`
+	PullRequest *struct {
+		Merged bool `json:"merged"`
+	} `json:"pull_request"`
+	Repository struct {
+		Name string `json:"name"`
+	} `json:"repository"`
+}
+
+// MyPulls returns the pull requests the token's account opened since a
+// time, open or closed, newest first; owner, when set, keeps to one
+// organization's repositories.
+func (c *Client) MyPulls(owner string, since time.Time) ([]MyPull, error) {
+	const limit = 50
+	q := url.Values{
+		"type":    {"pulls"},
+		"created": {"true"},
+		"state":   {"all"},
+		"limit":   {strconv.Itoa(limit)},
+		// since filters on the last update, which is never before creation
+		"since": {since.UTC().Format(time.RFC3339)},
+	}
+	if owner != "" {
+		q.Set("owner", owner)
+	}
+	var all []MyPull
+	for page := 1; page <= 20; page++ {
+		q.Set("page", strconv.Itoa(page))
+		var batch []MyPull
+		if err := c.do(http.MethodGet, "/repos/issues/search?"+q.Encode(), nil, &batch); err != nil {
+			return nil, err
+		}
+		for _, p := range batch {
+			if !p.Created.Before(since) {
+				all = append(all, p)
+			}
+		}
+		if len(batch) < limit {
+			break
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Created.After(all[j].Created) })
+	return all, nil
+}
+
 // Repo is one game on the forge.
 type Repo struct {
 	Name        string `json:"name"`

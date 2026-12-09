@@ -54,6 +54,11 @@ if ! sudo grep -q '^PIXELLAB_TOKEN=' "$ENV_FILE"; then
     | sudo tee -a "$ENV_FILE" >/dev/null
   echo "   added an empty PIXELLAB_TOKEN to $ENV_FILE; fill it in to turn art on"
 fi
+if ! sudo grep -q '^FAL_KEY=' "$ENV_FILE"; then
+  printf '%s\n' "# the studio's fal.ai API key (fal.ai/dashboard/keys); empty = sound off" 'FAL_KEY=' \
+    | sudo tee -a "$ENV_FILE" >/dev/null
+  echo "   added an empty FAL_KEY to $ENV_FILE; fill it in to turn sound, music and voices on"
+fi
 # Caddy: keep /etc/caddy/Caddyfile the same as deploy/Caddyfile, so every
 # route this server answers (/api/check, /api/refresh, /api/assets/*, ...)
 # reaches it. Rendered for this host, like setup-forgejo.sh does; the old

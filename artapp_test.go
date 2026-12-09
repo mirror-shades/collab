@@ -235,3 +235,44 @@ func TestArtTabEditKeepsNames(t *testing.T) {
 		t.Fatalf("original = %+v", again)
 	}
 }
+
+// A sound effect is made, played from the tab, and added as one file.
+func TestArtTabSoundToGame(t *testing.T) {
+	wav := base64.StdEncoding.EncodeToString([]byte("RIFF....WAVE"))
+	f := &fakeArtServer{polls: 1, results: map[string]string{
+		"sound": `{"job":"job-sound","status":"completed","images":[{"name":"sound","png":"` + wav + `","ext":"wav"}]}`,
+	}}
+	a, game := artApp(t, f)
+
+	if _, err := a.ArtGenerate(ArtRequest{Kind: "voice"}); err == nil || !strings.Contains(err.Error(), "line") {
+		t.Fatalf("empty voice line: %v", err)
+	}
+	item, err := a.ArtGenerate(ArtRequest{Kind: "sound", Description: "coin pickup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := waitArt(t, a, item.ID)
+	if body := f.bodies[len(f.bodies)-1]; body["seconds"] != float64(2) {
+		t.Errorf("request: %v", body)
+	}
+	if done.Status != "ready" || len(done.Pics) != 1 || done.Pics[0].Name != "coin_pickup.wav" || !done.Pics[0].Audio || done.Pics[0].URL != "" {
+		t.Fatalf("done = %+v", done)
+	}
+	url, err := a.ArtSound(done.Pics[0].Path)
+	if err != nil || url != "data:audio/wav;base64,"+wav {
+		t.Fatalf("play: %q %v", url, err)
+	}
+	if _, err := a.ArtSound(filepath.Join(t.TempDir(), "x.wav")); err == nil {
+		t.Error("played a file outside the game")
+	}
+	if _, err := a.ArtEdit(item.ID, "louder", ""); err == nil {
+		t.Error("edited a sound")
+	}
+	where, err := a.ArtAdd(item.ID, "assets/audio/sfx", "coin", false)
+	if err != nil || where != "assets/audio/sfx/coin.wav" {
+		t.Fatalf("add: %q %v", where, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(game, "assets", "audio", "sfx", "coin.wav")); err != nil || string(b) != "RIFF....WAVE" {
+		t.Fatalf("file: %q %v", b, err)
+	}
+}

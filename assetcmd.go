@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"collab/internal/art"
+	"collab/internal/fal"
 )
 
 // `collab asset ...` makes pixel art for the assistant (AGENTS.md
@@ -76,7 +78,7 @@ type assetCmd struct {
 }
 
 func runAssetCommand(args []string, stdout, stderr io.Writer) int {
-	usage := `usage: collab asset status | image | character | animate | tileset | edit | unzoom (see AGENTS.md)`
+	usage := `usage: collab asset status | image | character | animate | tileset | edit | unzoom | sound | music | voice (see AGENTS.md)`
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "collab: "+format+"\n", a...)
 		return code
@@ -127,13 +129,19 @@ func runAssetCommand(args []string, stdout, stderr io.Writer) int {
 		err = c.unzoom(args[1:])
 	case "edit":
 		err = c.edit(args[1:])
+	case "sound":
+		err = c.sound(args[1:])
+	case "music":
+		err = c.music(args[1:])
+	case "voice":
+		err = c.voice(args[1:])
 	default:
 		return fail(1, "unknown command %q\n%s", args[0], usage)
 	}
 	switch {
 	case err == nil:
 		return 0
-	case errors.Is(err, art.ErrOff), errors.Is(err, art.ErrNoCredits):
+	case errors.Is(err, art.ErrOff), art.NoCredits(err):
 		return fail(2, "%v", err)
 	}
 	return fail(1, "%v", err)
@@ -327,6 +335,63 @@ func (c *assetCmd) unzoom(args []string) error {
 }
 
 // run asks for the art, waits, saves it and says where.
+func (c *assetCmd) sound(args []string) error {
+	const usage = `collab asset sound <name> "description" [--seconds 2]`
+	fs := flag.NewFlagSet("sound", flag.ContinueOnError)
+	seconds := fs.Float64("seconds", 2, "length, 0.5 to 30")
+	pos, err := parse(fs, args, 2, usage)
+	if err != nil {
+		return err
+	}
+	name, desc := pos[0], pos[1]
+	if err := c.free("sound", name); err != nil {
+		return err
+	}
+	req := c.common(desc, -1)
+	req["seconds"] = *seconds
+	return c.run("sound", name, desc, req, map[string]any{"seconds": *seconds})
+}
+
+func (c *assetCmd) music(args []string) error {
+	const usage = `collab asset music <name> "style and mood" [--seconds 60] [--vocals] [--seed N]`
+	fs := flag.NewFlagSet("music", flag.ContinueOnError)
+	seconds := fs.Float64("seconds", 60, "length, 5 to 180")
+	vocals := fs.Bool("vocals", false, "with singing (made-up lyrics)")
+	seed := fs.Int("seed", -1, "repeatable result")
+	pos, err := parse(fs, args, 2, usage)
+	if err != nil {
+		return err
+	}
+	name, desc := pos[0], pos[1]
+	if err := c.free("music", name); err != nil {
+		return err
+	}
+	req := c.common(desc, *seed)
+	req["seconds"], req["vocals"] = *seconds, *vocals
+	return c.run("music", name, desc, req, map[string]any{"seconds": *seconds, "vocals": *vocals})
+}
+
+func (c *assetCmd) voice(args []string) error {
+	const usage = `collab asset voice <name> "the line to say" [--voice af_heart] [--speed 1]`
+	fs := flag.NewFlagSet("voice", flag.ContinueOnError)
+	voice := fs.String("voice", "af_heart", "who says it")
+	speed := fs.Float64("speed", 1, "0.5 to 2")
+	pos, err := parse(fs, args, 2, usage)
+	if err != nil {
+		return err
+	}
+	name, line := pos[0], pos[1]
+	if !slices.Contains(fal.Voices, *voice) {
+		return fmt.Errorf("unknown voice %q; af_ voices are women, am_ men: %s", *voice, strings.Join(fal.Voices, ", "))
+	}
+	if err := c.free("voice", name); err != nil {
+		return err
+	}
+	req := c.common(line, -1)
+	req["voice"], req["speed"] = *voice, *speed
+	return c.run("voice", name, line, req, map[string]any{"voice": *voice, "speed": *speed})
+}
+
 // edit changes existing art from a sentence; the result is a new piece of
 // the same kind, its pictures named like the originals.
 func (c *assetCmd) edit(args []string) error {
@@ -370,16 +435,23 @@ func (c *assetCmd) run(kind, name, desc string, req, settings map[string]any) er
 		return err
 	}
 	if res.Status == "processing" {
-		fmt.Fprintf(c.stdout, "Drawing %s %q; this can take a few minutes.\n", kindWord(kind), name)
+		verb := "Drawing"
+		if art.Audio(kind) {
+			verb = "Making"
+		}
+		fmt.Fprintf(c.stdout, "%s %s %q; this can take a few minutes.\n", verb, kindWord(kind), name)
 	}
 	res, err = c.client.Wait(c.ctx, res, assetPoll, func(d time.Duration) {
-		fmt.Fprintf(c.stdout, "still drawing... %ds\n", int(d.Seconds()))
+		fmt.Fprintf(c.stdout, "still working... %ds\n", int(d.Seconds()))
 	})
 	if err != nil {
 		return err
 	}
 	if c.editNames != nil {
 		art.NameEdited(res, c.editNames)
+	}
+	if art.Audio(kind) && len(res.Images) == 1 {
+		res.Images[0].Name = name // sounds/jump/jump.wav
 	}
 	for k, v := range settings {
 		if v == "" || v == false {
@@ -472,8 +544,11 @@ func parseSize(s string) (int, int, error) {
 }
 
 func kindWord(kind string) string {
-	if kind == "animate" {
+	switch kind {
+	case "animate":
 		return "animation"
+	case "voice":
+		return "voice line"
 	}
 	return kind
 }

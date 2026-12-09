@@ -21,11 +21,13 @@
   let message = $state('')
   let busy = $state('') // play | build | update | submit | ''
 
-  // submitting: the form replaces the right side while open
+  // submitting: a pop-up over whichever view is open (tasks or art)
   let submitInfo = $state(null)
   let submitting = $state(false)
   let subTitle = $state('')
   let subBody = $state('')
+  let subError = $state('')
+  let subDone = $state('') // the server's reply once sent; the pop-up then just says so
 
   let adding = $state(false)
   let newKind = $state('bug') // bug | feature
@@ -128,6 +130,8 @@
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         searchBox?.focus()
+      } else if (e.key === 'Escape' && submitting) {
+        if (busy !== 'submit') closeSubmit()
       } else if (e.key === 'Escape' && !/INPUT|TEXTAREA|SELECT/.test(e.target?.tagName)) {
         selectedId = ''
       }
@@ -150,22 +154,38 @@
   async function openSubmit() {
     message = ''
     submitInfo = await api().SubmitState()
+    subError = ''
+    subDone = ''
     if (!submitInfo.can) {
-      message = submitInfo.reason
-      return
+      // shown in the pop-up so it is seen from the art view too
+      subError = submitInfo.reason
+      subTitle = ''
+      subBody = ''
+    } else {
+      subTitle = submitInfo.title
+      subBody = submitInfo.body ?? ''
     }
-    subTitle = submitInfo.title
-    subBody = submitInfo.body ?? ''
     submitting = true
   }
 
+  function closeSubmit() {
+    submitting = false
+    subError = ''
+    subDone = ''
+  }
+
   async function sendSubmit() {
-    await act('submit', async () => {
-      const m = await api().Submit(subTitle, subBody)
-      submitting = false
-      await check()
-      return m
-    })
+    if (busy === 'submit') return
+    busy = 'submit'
+    subError = ''
+    try {
+      subDone = (await api().Submit(subTitle, subBody)) || 'Sent'
+      await Promise.all([check(), load()])
+    } catch (e) {
+      subError = errText(e) // keep the pop-up open with what was typed
+    } finally {
+      busy = ''
+    }
   }
 
   async function check() {
@@ -228,7 +248,6 @@
 
   function pick(t) {
     selectedId = selectedId === t.id ? '' : t.id
-    submitting = false
     message = ''
   }
 
@@ -392,16 +411,7 @@
         </div>
       {/if}
 
-      {#if submitting}
-        <div class="form">
-          <input bind:value={subTitle} aria-label="Title" placeholder="Title" />
-          <textarea rows="6" bind:value={subBody} aria-label="What changed" placeholder="What changed (optional)"></textarea>
-          <div class="row">
-            <button class="btn primary big" onclick={sendSubmit} disabled={busy === 'submit'}>{busy === 'submit' ? 'Sending...' : 'Send'}</button>
-            <button class="btn big" onclick={() => (submitting = false)}>Cancel</button>
-          </div>
-        </div>
-      {:else if selected}
+      {#if selected}
         <article class="detail">
           <h1 class:done={isDone(selected)}>{bare(selected)}</h1>
           <div class="assigned">
@@ -464,6 +474,37 @@
       {/if}
     </main>
   </div>
+  {/if}
+
+  {#if submitting}
+    <!-- the backdrop closes on a click outside, but not while sending -->
+    <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && busy !== 'submit' && closeSubmit()}>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="submit-heading">
+        <h2 id="submit-heading">{subDone ? 'Sent' : 'Submit your change'}</h2>
+        {#if subDone}
+          <p class="dialog-note">{subDone}</p>
+          <div class="row">
+            <button class="btn primary big" onclick={closeSubmit} {@attach (el) => el.focus()}>Done</button>
+          </div>
+        {:else}
+          {#if subError}<p class="dialog-note error">{subError}</p>{/if}
+          {#if submitInfo?.can}
+            {#if submitInfo.branch}<span class="ready-branch">{submitInfo.branch}</span>{/if}
+            <input bind:value={subTitle} aria-label="Title" placeholder="Title" {@attach (el) => el.focus()} />
+            <textarea rows="6" bind:value={subBody} aria-label="What changed" placeholder="What changed (optional)"
+              onkeydown={(e) => (e.ctrlKey || e.metaKey) && e.key === 'Enter' && sendSubmit()}></textarea>
+            <div class="row">
+              <button class="btn primary big" onclick={sendSubmit} disabled={busy === 'submit' || !subTitle.trim()}>{busy === 'submit' ? 'Sending...' : 'Send'}</button>
+              <button class="btn big" onclick={closeSubmit} disabled={busy === 'submit'}>Cancel</button>
+            </div>
+          {:else}
+            <div class="row">
+              <button class="btn big" onclick={closeSubmit} {@attach (el) => el.focus()}>Close</button>
+            </div>
+          {/if}
+        {/if}
+      </div>
+    </div>
   {/if}
 </div>
 
@@ -804,15 +845,49 @@
     color: var(--dim);
   }
 
-  .form {
+  /* ---- submit pop-up ---- */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: rgb(0 0 0 / 0.55);
+  }
+
+  .dialog {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    max-width: 680px;
+    width: 100%;
+    max-width: 560px;
+    padding: 28px 32px 32px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    box-shadow: 0 16px 48px rgb(0 0 0 / 0.4);
   }
 
-  .form textarea {
+  .dialog h2 {
+    margin: 0 0 4px;
+    font-size: 20px;
+    font-weight: 700;
+  }
+
+  .dialog textarea {
     resize: vertical;
+  }
+
+  .dialog-note {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--soft);
+    white-space: pre-wrap;
+  }
+
+  .dialog-note.error {
+    color: var(--warn);
   }
 
   .row :global(.btn.big) {

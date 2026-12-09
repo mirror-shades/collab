@@ -55,8 +55,8 @@ type Server struct {
 	Forge   Forge
 	Config  Config
 	Limiter *Limiter
-	// Assets is pixel art generation; nil when the server has no Pixel
-	// Lab token.
+	// Assets is art (Pixel Lab) and sound (fal.ai) generation; nil when
+	// the server has neither key.
 	Assets *Assets
 }
 
@@ -83,7 +83,10 @@ func (s *Server) Handler() http.Handler {
 
 // handleAssetStatus tells the app whether art generation is set up.
 func (s *Server) handleAssetStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"enabled": s.Assets != nil})
+	writeJSON(w, http.StatusOK, map[string]bool{
+		"enabled": s.Assets != nil && s.Assets.PL != nil, // art
+		"sound":   s.Assets != nil && s.Assets.Fal != nil,
+	})
 }
 
 // handleCheck says whether an invite would be accepted, without using it:
