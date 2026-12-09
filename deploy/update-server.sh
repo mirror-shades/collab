@@ -12,8 +12,15 @@ BIN=/opt/collab-server/collab-server
 ENV_FILE=/etc/collab-server.env
 cd "$HERE"
 
-echo "==> pulling"
-git pull --ff-only
+# Pull, then start over with the script just pulled. Bash reads a script
+# as it runs it, so carrying on in this one after the pull would run part
+# of the old file and part of the new one. The whole if-block is read
+# before any of it runs, so the exec happens even when this file changed.
+if [ -z "${COLLAB_UPDATE_PULLED:-}" ]; then
+  echo "==> pulling"
+  git pull --ff-only
+  COLLAB_UPDATE_PULLED=1 exec bash "$HERE/deploy/update-server.sh" "$@"
+fi
 
 echo "==> building"
 tmp="$(mktemp)"
