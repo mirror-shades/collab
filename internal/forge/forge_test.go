@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSplitRepoURL(t *testing.T) {
@@ -275,5 +276,43 @@ func TestScopeErrorRefreshes(t *testing.T) {
 	}
 	if len(refused) != 1 || refused[0] != "old" || c.Token != "new" {
 		t.Fatalf("refused %v, token %q", refused, c.Token)
+	}
+}
+
+// A new pull request is still being checked; the merge waits for it.
+func TestMergePRWaitsForTheConflictCheck(t *testing.T) {
+	old := mergeRetryWait
+	mergeRetryWait = time.Millisecond
+	t.Cleanup(func() { mergeRetryWait = old })
+
+	tries := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tries++
+		if tries < 3 {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			json.NewEncoder(w).Encode(map[string]string{"message": "Please try again later"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if err := New(srv.URL, "secret").MergePR("studio", "mygame", 7); err != nil || tries != 3 {
+		t.Fatalf("err = %v after %d tries", err, tries)
+	}
+}
+
+// A real refusal is not retried.
+func TestMergePRConflictIsNotRetried(t *testing.T) {
+	tries := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tries++
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		json.NewEncoder(w).Encode(map[string]string{"message": "merge conflicts"})
+	}))
+	defer srv.Close()
+
+	if err := New(srv.URL, "secret").MergePR("studio", "mygame", 7); err == nil || tries != 1 {
+		t.Fatalf("err = %v after %d tries", err, tries)
 	}
 }

@@ -143,11 +143,29 @@ func (c *Client) OpenPR(owner, repo, head, base string) (*PullRequest, error) {
 // Forgejo answers a successful merge with 200 and an empty body, and a
 // refusal with 405 or 409 and {"message": ...}; so any 2xx means merged, and
 // the refusal's message comes back as the error.
+//
+// A pull request opened a moment ago is still being checked for conflicts,
+// and Forgejo refuses to merge it with "Please try again later" until the
+// check is done; that refusal is retried for a while.
 func (c *Client) MergePR(owner, repo string, index int) error {
-	return c.do(http.MethodPost, fmt.Sprintf("%s/pulls/%d/merge", repoPath(owner, repo), index), map[string]any{
-		"Do": "merge",
-	}, nil)
+	path := fmt.Sprintf("%s/pulls/%d/merge", repoPath(owner, repo), index)
+	wait := mergeRetryWait
+	for try := 1; ; try++ {
+		err := c.do(http.MethodPost, path, map[string]any{"Do": "merge"}, nil)
+		if err == nil || try >= mergeTries || !strings.Contains(strings.ToLower(err.Error()), "try again later") {
+			return err
+		}
+		time.Sleep(wait)
+		wait = min(wait*2, 2*time.Second)
+	}
 }
+
+// How often, and how soon, MergePR asks again while the forge is still
+// checking a pull request: about 15 seconds in all.
+var (
+	mergeTries     = 10
+	mergeRetryWait = 250 * time.Millisecond
+)
 
 // CurrentUser returns the account the token belongs to.
 func (c *Client) CurrentUser() (*User, error) {
