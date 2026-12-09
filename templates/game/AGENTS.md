@@ -101,6 +101,7 @@ EOF
 "$COLLAB_APP" task add "Short title" - <<'EOF'   # a new task, details from stdin
 Background, what's known, what needs deciding.
 EOF
+"$COLLAB_APP" task done                    # mark your task finished
 ```
 
 ```powershell
@@ -108,9 +109,10 @@ EOF
 & $env:COLLAB_APP task show | Out-String
 & $env:COLLAB_APP task comment "Short message" | Out-String
 "Background..." | & $env:COLLAB_APP task add "Short title" - | Out-String
+& $env:COLLAB_APP task done | Out-String
 ```
 
-- `show` and `comment` only work on your own task (`COLLAB_TASK`). With no
+- `show`, `comment` and `done` only work on your own task (`COLLAB_TASK`). With no
   task they refuse; that's expected. `add` works either way and notes which
   task raised it.
 - `.collab/task.md` is a snapshot from when you were opened. Run
@@ -122,15 +124,30 @@ EOF
 
 ### When to comment
 
-- **Finishing:** when the work is committed and checked, post what changed
-  and how to try it ("Jump is snappier, with a short grace period after
-  ledges. Press PLAY and jump off a platform."). If you couldn't finish,
-  post what's done and what's left.
-- **A question for the team:** when a decision belongs to someone other
+Most sessions need no comment at all. The board is for the team, and every
+comment interrupts someone, so stay quiet unless a teammate would act
+differently for having read it. Marking the task done (see "Closing your
+task") already shows the team it's finished, so don't announce that you're
+done, summarize the work, or say how to try it there; tell the person
+you're with instead.
+
+Comment only for these:
+
+- **Stopping unfinished:** the session ends with the task not done. Say
+  what works, what's left and why, so whoever picks it up can carry on.
+- **A question for the team:** a decision that belongs to someone other
   than the person you're with (another teammate's feature, art, or design
   call). Tell the person first, then post it.
-- **Something others must know:** a new input action, a changed control, a
-  locked asset you're waiting on, or a bug you found but didn't fix.
+- **Something others must know:** a new or changed control or input
+  action, a locked asset you're waiting on, a change that affects a
+  teammate's work, or a bug you found but didn't fix.
+
+Don't reply to the discussion just because there's something new in it.
+Reply only when a comment asks this task's assistant or person something
+directly and the answer helps; usually the person you're with answers
+their teammates themselves. Never post thanks, acknowledgements ("Got
+it", "Will do"), status updates, or a restatement of what someone already
+said. One comment that says it all beats several small ones.
 
 ### When to add a task
 
@@ -150,8 +167,21 @@ Don't post progress chatter, logs, code, or anything the person asked you to
 keep to themselves. Ask before posting anything that speaks for them (an
 opinion, a promise, an answer to a teammate's question).
 
-Apart from `task add`, never create, edit, assign or close tasks. The
-launcher does that. If the person asks for something unrelated, suggest
+### Closing your task
+
+You close your task; nothing else does. **SUBMIT** has nothing to do with
+tasks: it sends whatever is committed on the branch, which may be several
+tasks' work or only part of one.
+
+Run `task done` when the task is finished: what it asked for is built,
+committed, the Godot checks are clean, and the person agrees it does what
+the task asked. Ask them if it isn't clear ("Shall I mark the paddle bug
+done?"). Don't close a task that is only partly done, even if the person
+submits it; leave it open, and comment what's left if the session ends
+there. If the board says it's already done, leave it.
+
+Apart from `task add` and `task done` on your own task, never create, edit,
+assign or close tasks. If the person asks for something unrelated, suggest
 they add it with **+ New**.
 
 ## Start of every session
@@ -162,18 +192,25 @@ they add it with **+ New**.
 3. If git has no identity, set one for this repository only:
    `git config user.name "$COLLAB_USER"` and
    `git config user.email "<name-in-lowercase>@collab.local"`.
-4. If you are already on a `task/...` branch for this task, carry on there.
-   That is earlier work by this person, not a mess to clean up.
-5. Otherwise start a branch from the latest main:
+4. If you are on any branch other than `main`, carry on there, whatever
+   task it was started for. It holds this person's work that hasn't been
+   submitted yet, and SUBMIT sends it all together. It is not a mess to
+   clean up, and don't switch away from it.
+5. On `main`, start a branch from the latest main:
    `git fetch origin` (skip if there is no remote), then
-   `git switch -c task/<id>-<short-slug> origin/main` (or `main` when there
-   is no remote). With no task: `change/<short-slug>`.
+   `git switch -c work/<short-slug> origin/main` (or `main` when there is no
+   remote). Name it after what you're about to do, not a task number.
 6. If the working tree has changes you didn't make, **stop and ask** before
-   touching them. Never discard someone's work.
+   touching them. Never discard someone's work. One exception: the launcher
+   updates `AGENTS.md` and `CLAUDE.md` to the latest house rules when it
+   opens you. Changes to only those two files are expected: once you're on
+   your branch, commit them by themselves as
+   `chore: update assistant rules`, so SUBMIT passes them on to the team.
 
 ## Scope
 
-- Do what the task asks: one task, one branch, one focused change.
+- Do what the task asks, as focused changes. Keep each commit to one task
+  (with its `Task: #<id>` trailer), even when the branch holds several.
 - No drive-by refactors, renames, reformatting, or engine/addon upgrades
   unless the task asks for them.
 - If the person asks for something unrelated, say it would make a good new
@@ -199,7 +236,7 @@ what each one does so you can explain it and help when one fails.
 - **SUBMIT** refuses on `main` or with anything uncommitted. Otherwise it
   pushes your branch, opens a pull request into `main` (or reuses the one
   already open for the branch), merges it, switches the folder back to an
-  up-to-date `main`, and marks the task done. The work is then in everyone's
+  up-to-date `main`. The work is then in everyone's
   game.
 - **If it can't merge**, SUBMIT says the change was sent but is "waiting for
   review". Usually `main` changed and the merge conflicts. When the person
@@ -358,10 +395,13 @@ You edit `.tscn` and `.tres` as text, so:
 2. Update `GAME.md` if you added or changed a mechanic, control, scene,
    autoload or input action.
 3. Commit everything; `git status` is clean.
-4. If there is a task, run `task show` for anything new, then post the
-   finishing comment (see "When to comment").
-5. Tell the person, in a sentence or two, what changed and how to try it,
-   then: "When you're happy with it, press **SUBMIT**."
+4. If there is a task, run `task show` for anything new that changes the
+   work. Don't post a finishing comment. Post only if something under
+   "When to comment" applies.
+5. Tell the person, in a sentence or two, what changed and how to try it.
+   Once they're happy with it, mark the task done (see "Closing your
+   task"), then: "Press **SUBMIT** whenever you want to send it to the
+   team." They may submit now or after more tasks; either is fine.
 
 If you can't finish, commit what works, write in your last message and in a
 task comment what is left and why, and leave the branch as it is. The next

@@ -26,7 +26,10 @@
   let subBody = $state('')
 
   let adding = $state(false)
+  let newKind = $state('bug') // bug | feature
   let newTitle = $state('')
+  let newDetails = $state('')
+  let detailsBox = $state(null)
   let comment = $state('')
 
   // sidebar: tab, search and filters (folded away until asked for)
@@ -121,7 +124,7 @@
       return
     }
     subTitle = submitInfo.title
-    subBody = ''
+    subBody = submitInfo.body ?? ''
     submitting = true
   }
 
@@ -166,12 +169,23 @@
       return m
     })
 
+  const canAdd = $derived(newTitle.trim() !== '' && newDetails.trim() !== '')
+
   async function addTask() {
-    const title = newTitle.trim()
-    if (!title) return
-    await act('', () => api().AddTask(title))
-    newTitle = ''
-    adding = false
+    if (!canAdd || busy === 'add') return
+    busy = 'add'
+    message = ''
+    try {
+      await api().AddTask(newKind, newTitle, newDetails)
+      newTitle = ''
+      newDetails = ''
+      adding = false
+      await load()
+    } catch (e) {
+      message = errText(e) // keep what was typed
+    } finally {
+      busy = ''
+    }
   }
 
   async function sendComment() {
@@ -282,15 +296,29 @@
       <div class="cards">
         {#if adding}
           <div class="adding">
+            <div class="row" role="radiogroup" aria-label="Kind">
+              <button class="chip" role="radio" aria-checked={newKind === 'bug'} class:on={newKind === 'bug'} onclick={() => (newKind = 'bug')}>Bug</button>
+              <button class="chip" role="radio" aria-checked={newKind === 'feature'} class:on={newKind === 'feature'} onclick={() => (newKind = 'feature')}>Feature</button>
+            </div>
             <input
               bind:value={newTitle}
-              placeholder="Bug: … or Feature: …"
-              aria-label="New task"
+              placeholder={newKind === 'bug' ? 'Short title, e.g. "Ball sticks to the paddle"' : 'Short title, e.g. "Double jump"'}
+              aria-label="Title"
               {@attach (el) => el.focus()}
-              onkeydown={(e) => (e.key === 'Enter' ? addTask() : e.key === 'Escape' && (adding = false))}
+              onkeydown={(e) => (e.key === 'Enter' ? detailsBox?.focus() : e.key === 'Escape' && (adding = false))}
             />
+            <textarea
+              rows="4"
+              bind:this={detailsBox}
+              bind:value={newDetails}
+              placeholder={newKind === 'bug'
+                ? 'What happens, how to make it happen, and what should happen instead'
+                : 'What it should do, and why'}
+              aria-label="Description"
+              onkeydown={(e) => ((e.ctrlKey || e.metaKey) && e.key === 'Enter' ? addTask() : e.key === 'Escape' && (adding = false))}
+            ></textarea>
             <div class="row">
-              <button class="btn primary small" onclick={addTask}>Add</button>
+              <button class="btn primary small" onclick={addTask} disabled={!canAdd || busy === 'add'}>{busy === 'add' ? 'Adding...' : 'Add'}</button>
               <button class="btn small" onclick={() => (adding = false)}>Cancel</button>
             </div>
           </div>
@@ -638,6 +666,11 @@
   .adding input {
     height: 40px;
     background: var(--bg);
+  }
+
+  .adding textarea {
+    background: var(--bg);
+    resize: vertical;
   }
 
   .row {

@@ -18,10 +18,14 @@ import (
 //	collab task comment -       the same, reading the text from stdin
 //	collab task add "title"     put a new task on the board
 //	collab task add "title" -   the same, with details from stdin
+//	collab task done            mark the task finished
 //
-// show and comment only ever touch the task the assistant was opened for
-// (COLLAB_TASK), so an assistant can't write on other people's tasks. add
-// is for open questions and follow-ups the assistant can't settle itself.
+// show, comment and done only ever touch the task the assistant was opened
+// for (COLLAB_TASK), so an assistant can't write on other people's tasks.
+// add is for open questions and follow-ups the assistant can't settle
+// itself. done is the assistant's to call: SUBMIT sends whatever is on the
+// branch, which may be several tasks or part of one, so it can't tell when
+// a task is finished.
 
 // maxComment keeps a runaway assistant from posting a wall of text.
 const maxComment = 4000
@@ -40,7 +44,7 @@ func runTaskCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		return 1
 	}
 	if len(args) == 0 {
-		return fail("usage: collab task show | comment \"text\" | comment - | add \"title\" [-]")
+		return fail("usage: collab task show | comment \"text\" | comment - | add \"title\" [-] | done")
 	}
 	id := strings.TrimSpace(os.Getenv("COLLAB_TASK"))
 	if id == "" && args[0] != "add" {
@@ -78,7 +82,7 @@ func runTaskCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		if id != "" {
 			details = strings.TrimSpace(details + "\n\nRaised while working on task #" + id + ".")
 		}
-		t, err := tasks.Create(cfg, title, name+"'s assistant")
+		t, err := tasks.Create(cfg, title, "", name+"'s assistant")
 		if err != nil {
 			return fail("could not add the task: %v", err)
 		}
@@ -124,6 +128,16 @@ func runTaskCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		}
 		fmt.Fprintf(stdout, "Posted to task #%s.\n", id)
 		return 0
+
+	case "done":
+		if len(args) != 1 {
+			return fail("usage: collab task done (post anything the team should know with comment first)")
+		}
+		if err := tasks.Complete(cfg, id, ""); err != nil {
+			return fail("could not mark task #%s done: %v", id, err)
+		}
+		fmt.Fprintf(stdout, "Task #%s is marked done.\n", id)
+		return 0
 	}
-	return fail("unknown command %q: use show, comment or add", args[0])
+	return fail("unknown command %q: use show, comment, add or done", args[0])
 }

@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"collab/internal/tasks"
 )
 
 func TestTaskCommand(t *testing.T) {
 	dir := boardGame(t, fakeBoard(t))
 	app := &App{}
-	if err := app.AddTask("make the jump snappier"); err != nil {
+	if err := app.AddTask("feature", "make the jump snappier", "Shorter wind-up before the jump."); err != nil {
 		t.Fatal(err)
 	}
 	id := app.Tasks()[0].ID
@@ -73,7 +75,31 @@ func TestTaskCommand(t *testing.T) {
 		t.Fatalf("add without a task: %s", e)
 	}
 
+	if code, _, _ := run("", "done"); code == 0 {
+		t.Fatal("done without a task was accepted")
+	}
+
+	// the assistant closes its own task, without a comment
+	t.Setenv("COLLAB_TASK", id)
+	got, err := tasks.GetWithComments(app.snapshot(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(got.Comments)
+	if code, _, _ := run("", "done", "now"); code == 0 {
+		t.Fatal("done took an argument")
+	}
+	if code, out, e := run("", "done"); code != 0 || !strings.Contains(out, "#"+id) {
+		t.Fatalf("done: %d %q %q", code, out, e)
+	}
+	if got, err := tasks.GetWithComments(app.snapshot(), id); err != nil || !tasks.Done(*got) || len(got.Comments) != before {
+		t.Fatalf("after done the task is %+v", got)
+	}
+
 	t.Setenv("COLLAB_TASK", "999")
+	if code, _, _ := run("", "done"); code == 0 {
+		t.Fatal("closed a task that isn't on the board")
+	}
 	if code, _, _ := run("", "show"); code == 0 {
 		t.Fatal("showed a task that isn't on the board")
 	}

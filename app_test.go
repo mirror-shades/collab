@@ -114,7 +114,7 @@ func TestStatusAndTasks(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "project.godot"), []byte("[application]\nconfig/name=\"Our Game\"\n"), 0o644)
 
 	app := &App{}
-	if err := app.AddTask("make the jump snappier"); err != nil {
+	if err := app.AddTask("feature", "make the jump snappier", "Shorter wind-up before the jump."); err != nil {
 		t.Fatal(err)
 	}
 	st := app.Status()
@@ -123,7 +123,7 @@ func TestStatusAndTasks(t *testing.T) {
 	}
 
 	list := app.Tasks()
-	if len(list) != 1 || list[0].Title != "make the jump snappier" {
+	if len(list) != 1 || list[0].Title != "Feature: make the jump snappier" || !strings.HasPrefix(list[0].Notes, "Shorter wind-up before the jump.") {
 		t.Fatalf("tasks = %+v", list)
 	}
 	if err := app.Comment(list[0].ID, "maybe gate it behind a perk"); err != nil {
@@ -230,7 +230,7 @@ func TestProjectsAndComments(t *testing.T) {
 	if list := app.Tasks(); len(list) != 0 {
 		t.Fatalf("tasks = %+v", list)
 	}
-	if err := app.AddTask("Bug: double jump"); err == nil || !strings.Contains(err.Error(), "not on the studio server") {
+	if err := app.AddTask("bug", "double jump", "Pressing jump twice jumps twice."); err == nil || !strings.Contains(err.Error(), "not on the studio server") {
 		t.Fatalf("AddTask off the server: %v", err)
 	}
 }
@@ -261,5 +261,23 @@ func TestExistingDir(t *testing.T) {
 	}
 	if got := existingDir(""); got != "" {
 		t.Fatalf("existingDir(\"\") = %q", got)
+	}
+}
+
+func TestAddTaskNeedsKindTitleAndDetails(t *testing.T) {
+	boardGame(t, fakeBoard(t))
+	app := &App{}
+	for _, c := range [][3]string{
+		{"", "double jump", "jumps twice"},      // no kind
+		{"chore", "double jump", "jumps twice"}, // not bug or feature
+		{"bug", "  ", "jumps twice"},            // no title
+		{"bug", "double jump", " \n "},          // no description
+	} {
+		if err := app.AddTask(c[0], c[1], c[2]); err == nil {
+			t.Errorf("AddTask%q should fail", c)
+		}
+	}
+	if list := app.Tasks(); len(list) != 0 {
+		t.Fatalf("nothing should be added: %+v", list)
 	}
 }

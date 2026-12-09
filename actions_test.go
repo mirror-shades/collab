@@ -92,3 +92,34 @@ func TestNewGame(t *testing.T) {
 		t.Error("second NewGame into a non-empty folder should fail")
 	}
 }
+
+// A submission is described by its commits, whatever tasks they belong to.
+func TestSuggestSubmit(t *testing.T) {
+	dir := t.TempDir()
+	gitIn(t, dir, "init", "-q", "-b", "main")
+	gitIn(t, dir, "config", "user.name", "Sam")
+	gitIn(t, dir, "config", "user.email", "sam@collab.local")
+	commit := func(file, msg string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(msg), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, dir, "add", file)
+		gitIn(t, dir, "commit", "-q", "-m", msg)
+	}
+	commit("a.txt", "start")
+	gitIn(t, dir, "switch", "-q", "-c", "work/paddle")
+
+	if title, body := suggestSubmit(dir, "work/paddle"); title != "work/paddle" || body != "" {
+		t.Errorf("no commits: %q, %q", title, body)
+	}
+	commit("b.txt", "fix(paddle): shorter collision box")
+	if title, body := suggestSubmit(dir, "work/paddle"); title != "fix(paddle): shorter collision box" || body != "" {
+		t.Errorf("one commit: %q, %q", title, body)
+	}
+	commit("c.txt", "feat(ball): second ball")
+	title, body := suggestSubmit(dir, "work/paddle")
+	if title != "work/paddle" || body != "- fix(paddle): shorter collision box\n- feat(ball): second ball" {
+		t.Errorf("two commits: %q, %q", title, body)
+	}
+}

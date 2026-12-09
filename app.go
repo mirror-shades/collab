@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"os/user"
@@ -21,6 +22,7 @@ import (
 	"collab/internal/game"
 	"collab/internal/join"
 	"collab/internal/tasks"
+	"collab/templates"
 )
 
 // App is the window's backend, bound to the frontend as window.go.main.App.
@@ -658,6 +660,10 @@ func (a *App) Play() (string, error) {
 	return "Game started.", nil
 }
 
+// startTerminal opens the window BUILD runs the assistant in. The
+// end-to-end tests replace it, since they can't open a real window.
+var startTerminal = openTerminal
+
 // Build opens the assistant in the game folder, installing it first when it
 // is missing. With a task id it claims that task first.
 func (a *App) Build(taskID string) (string, error) {
@@ -697,10 +703,16 @@ func (a *App) Build(taskID string) (string, error) {
 	if err := tasks.WriteBrief(cfg.GameDir, task); err != nil {
 		return "", fmt.Errorf("could not write the task brief: %v", err)
 	}
+	// the house rules come with collab: an older game gets this version's
+	// here, and the assistant commits them on its branch, so SUBMIT passes
+	// them on to the whole team. Not worth refusing to open over.
+	if _, err := templates.Refresh(cfg.GameDir); err != nil {
+		log.Printf("build: refresh the assistant rules: %v", err)
+	}
 
 	env := append(os.Environ(), "PATH="+game.PathWithExtras())
 	env = append(env, game.HarnessEnv(cfg, personName(cfg), taskID)...)
-	if err := openTerminal(cfg.GameDir, line, env); err != nil {
+	if err := startTerminal(cfg.GameDir, line, env); err != nil {
 		return "", err
 	}
 	return msg, nil
@@ -715,14 +727,28 @@ func (a *App) Tasks() []tasks.Task {
 	return list
 }
 
-// AddTask puts a new idea on the board.
-func (a *App) AddTask(title string) error {
-	title = strings.TrimSpace(title)
+// AddTask puts a bug or feature on the board. kind is "bug" or "feature"
+// and becomes the title's "Bug:" / "Feature:" prefix, which the board sorts
+// by; details say what is wrong or wanted, for the team and the assistant
+// that picks the task up.
+func (a *App) AddTask(kind, title, details string) error {
+	prefix, ok := map[string]string{"bug": "Bug: ", "feature": "Feature: "}[strings.ToLower(strings.TrimSpace(kind))]
+	if !ok {
+		return fmt.Errorf("pick Bug or Feature")
+	}
+	title = strings.Join(strings.Fields(title), " ")
 	if title == "" {
-		return fmt.Errorf("describe the idea first")
+		return fmt.Errorf("give it a short title")
+	}
+	details = strings.TrimSpace(details)
+	if details == "" {
+		if prefix == "Bug: " {
+			return fmt.Errorf("describe the bug: what happens, and what should happen instead")
+		}
+		return fmt.Errorf("describe the feature: what it should do, and why")
 	}
 	cfg := a.snapshot()
-	_, err := tasks.Create(cfg, title, personName(cfg))
+	_, err := tasks.Create(cfg, prefix+title, details, personName(cfg))
 	return err
 }
 

@@ -147,15 +147,16 @@ func (b *board) get(n int) (*Task, error) {
 	return &t, nil
 }
 
-// Create adds a new task.
-func Create(cfg *config.Config, title, author string) (Task, error) {
+// Create adds a new task. details, the description, become its notes,
+// ahead of who reported it.
+func Create(cfg *config.Config, title, details, author string) (Task, error) {
 	b, err := open(cfg)
 	if err != nil {
 		return Task{}, err
 	}
-	body := ""
+	body := strings.TrimSpace(details)
 	if author != "" {
-		body = "Reported by " + author
+		body = strings.TrimSpace(body + "\n\nReported by " + author)
 	}
 	issue, err := b.c.CreateIssue(b.owner, b.repo, title, body)
 	if err != nil {

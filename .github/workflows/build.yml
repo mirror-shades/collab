@@ -73,6 +73,43 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # End-to-end tests against a real, throwaway Forgejo (Linux only: Forgejo
+  # ships Linux binaries only). The release does not wait for this job.
+  e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # The root package imports Wails, so the tests need the window's libraries.
+      - name: Install the window's Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Git identity
+        run: |
+          git config --global user.name "collab e2e"
+          git config --global user.email "e2e@example.com"
+
+      - name: Start Forgejo
+        run: bash e2e/forgejo.sh "$RUNNER_TEMP/forgejo"
+
+      - name: End-to-end tests
+        run: go test -tags e2e -run E2E -count=1 -v .
+
+      - name: Forgejo log
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/forgejo/forgejo-stdout.log "$RUNNER_TEMP"/forgejo/log/*.log; do
+            [ -f "$f" ] || continue
+            echo "==== $f"
+            cat "$f"
+          done
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build

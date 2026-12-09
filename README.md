@@ -85,6 +85,21 @@ Tests:
 go test ./...
 ```
 
+End-to-end tests run the app against a real Forgejo: joining with an
+invite, listing and creating games, the task board, submitting and merging
+work, and refreshing the token. They need Linux (or a Linux VM or
+container), because Forgejo only ships Linux binaries. `e2e/forgejo.sh`
+downloads Forgejo, starts a throwaway instance on 127.0.0.1 with a site
+admin, and prints the two variables the tests read; without them the tests
+skip:
+
+```sh
+eval "$(bash e2e/forgejo.sh)"
+go test -tags e2e -run E2E -count=1 -v .
+```
+
+CI runs them in the `e2e` job of `.github/workflows/build.yml`.
+
 ## Quick start
 
 **On the server**, create an invite and run the join endpoint:

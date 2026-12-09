@@ -13,7 +13,6 @@ import (
 	"collab/internal/config"
 	"collab/internal/forge"
 	"collab/internal/game"
-	"collab/internal/tasks"
 	"collab/templates"
 )
 
@@ -263,6 +262,7 @@ type SubmitInfo struct {
 	Reason string `json:"reason"` // why not, when Can is false
 	Branch string `json:"branch"`
 	Title  string `json:"title"` // a suggested title
+	Body   string `json:"body"`  // a suggested description: the changes, when several
 }
 
 // SubmitState checks whether the open game has work ready to send.
@@ -285,18 +285,46 @@ func (a *App) SubmitState() SubmitInfo {
 			break
 		}
 		s.Can = true
-		s.Title = s.Branch
-		if cfg.TaskID != "" {
-			if t, err := tasks.Get(cfg, cfg.TaskID); err == nil {
-				s.Title = t.Title
-			}
-		}
+		s.Title, s.Body = suggestSubmit(cfg.GameDir, s.Branch)
 	}
 	return s
 }
 
-// Submit uploads the current branch, opens a pull request, merges it and
-// marks the task done.
+// suggestSubmit drafts the title and description of a submission from the
+// commits it would send. A branch can hold several tasks' work, or part of
+// one, so it is described by what changed, not by a task: one commit gives
+// its own subject; several are listed, under the branch name.
+func suggestSubmit(dir, branch string) (title, body string) {
+	base := "main"
+	if _, err := game.GitOut(dir, "rev-parse", "--verify", "--quiet", "origin/main"); err == nil {
+		base = "origin/main"
+	}
+	out, err := game.GitOut(dir, "log", "--no-merges", "--format=%s", base+"..HEAD")
+	var subjects []string
+	if err == nil {
+		for _, s := range strings.Split(out, "\n") {
+			if s = strings.TrimSpace(s); s != "" {
+				subjects = append(subjects, s)
+			}
+		}
+	}
+	switch len(subjects) {
+	case 0:
+		return branch, ""
+	case 1:
+		return subjects[0], ""
+	}
+	lines := make([]string, len(subjects))
+	for i, s := range subjects {
+		lines[len(subjects)-1-i] = "- " + s // oldest first
+	}
+	return branch, strings.Join(lines, "\n")
+}
+
+// Submit uploads the current branch, opens a pull request and merges it
+// into main: everything committed on the branch, whatever tasks it covers.
+// It leaves the task board alone; the assistant closes a task when its
+// work is finished.
 func (a *App) Submit(title, body string) (string, error) {
 	st := a.SubmitState()
 	if !st.Can {
@@ -333,19 +361,6 @@ func (a *App) Submit(title, body string) (string, error) {
 	if err := game.GitRun(cfg.GameDir, "checkout", "main"); err == nil {
 		if err := game.GitRun(cfg.GameDir, "pull", "--ff-only", "--quiet"); err != nil {
 			msg += " Your copy could not update: " + err.Error()
-		}
-	}
-	if cfg.TaskID != "" {
-		if err := tasks.Complete(cfg, cfg.TaskID, title); err != nil {
-			msg += " The task could not be marked done: " + err.Error()
-		} else {
-			done := cfg.TaskID
-			_ = a.change(func(cfg *config.Config) {
-				if cfg.TaskID == done {
-					cfg.TaskID = ""
-				}
-			})
-			msg += " Task marked done."
 		}
 	}
 	return msg, nil

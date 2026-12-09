@@ -105,7 +105,7 @@ func TestIssueBoard(t *testing.T) {
 		t.Fatal("Get accepted a bad id")
 	}
 
-	if _, err := Create(cfg, "add dash", "Sam"); err != nil {
+	if _, err := Create(cfg, "add dash", "A quick burst forward.", "Sam"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,7 +157,7 @@ func TestNoBoard(t *testing.T) {
 	if err != nil || list == nil || len(list) != 0 {
 		t.Fatalf("Load = %+v, %v; want an empty list", list, err)
 	}
-	if _, err := Create(cfg, "add dash", "Sam"); !errors.Is(err, ErrNoBoard) {
+	if _, err := Create(cfg, "add dash", "A quick burst forward.", "Sam"); !errors.Is(err, ErrNoBoard) {
 		t.Errorf("Create: %v", err)
 	}
 	if err := Claim(cfg, "3"); !errors.Is(err, ErrNoBoard) {
