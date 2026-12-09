@@ -263,7 +263,7 @@
 
     <div class="views" role="tablist" aria-label="View">
       <button role="tab" aria-selected={view === 'tasks'} class:on={view === 'tasks'} onclick={() => (view = 'tasks')}>Tasks</button>
-      <button role="tab" aria-selected={view === 'art'} class:on={view === 'art'} onclick={() => (view = 'art')}>Art</button>
+      <button role="tab" aria-selected={view === 'art'} class:on={view === 'art'} onclick={() => (view = 'art')}>Assets</button>
     </div>
 
     <span class="sync" title={status?.dir ?? ''}>

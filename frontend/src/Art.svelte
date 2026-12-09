@@ -317,7 +317,7 @@
         <div class="field">
           <span>{kind === 'animate' ? 'First frame' : 'Starting picture (optional)'}</span>
           <div class="row">
-            <select bind:value={reference} aria-label="Pick from your art">
+            <select bind:value={reference} aria-label="Pick from your assets">
               <option value="">{kind === 'animate' ? 'Pick a picture...' : 'None: draw from the description'}</option>
               {#each allPics as p (p.path)}
                 <option value={p.path}>{p.label}</option>
@@ -423,7 +423,7 @@
 
     {#if selected}
       <article class="detail">
-        <button class="back" onclick={() => (selectedId = '')}>← All art</button>
+        <button class="back" onclick={() => (selectedId = '')}>← All assets</button>
         <h1>{selected.name}</h1>
         <p class="sub">
           {kindLabel(selected.kind)} · {statusText(selected)}{selected.by ? ` · ${selected.by}` : ''}
@@ -545,7 +545,7 @@
             <span class="tmeta" class:warn={it.status === 'failed'} class:live={it.status === 'drawing'}>{kindLabel(it.kind)} · {statusText(it)}</span>
           </button>
         {:else}
-          <p class="empty">{enabled === false ? 'Art and sound generation are off on the studio server.' : 'Nothing made yet. Describe something on the left and press Generate.'}</p>
+          <p class="empty">{enabled === false ? 'Asset generation is off on the studio server.' : 'Nothing made yet. Describe something on the left and press Generate.'}</p>
         {/each}
       </div>
     {/if}
