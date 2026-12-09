@@ -539,7 +539,14 @@ func checkLinkTarget(root, link, target string) error {
 // isAbsAnywhere catches absolute paths in either OS's spelling.
 func isAbsAnywhere(p string) bool {
 	return filepath.IsAbs(p) || filepath.VolumeName(p) != "" ||
-		strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`)
+		strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) ||
+		hasDriveLetter(p) // VolumeName only knows C: on Windows itself
+}
+
+// hasDriveLetter reports a Windows drive prefix such as C: or c:.
+func hasDriveLetter(p string) bool {
+	return len(p) >= 2 && p[1] == ':' &&
+		(p[0] >= 'a' && p[0] <= 'z' || p[0] >= 'A' && p[0] <= 'Z')
 }
 
 // resolveInside follows target from dir the way the OS would, through any
