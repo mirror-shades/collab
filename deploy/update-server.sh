@@ -54,13 +54,37 @@ if ! sudo grep -q '^PIXELLAB_TOKEN=' "$ENV_FILE"; then
     | sudo tee -a "$ENV_FILE" >/dev/null
   echo "   added an empty PIXELLAB_TOKEN to $ENV_FILE; fill it in to turn art on"
 fi
-# Caddy from before the art endpoints: send /api/assets/* to this server too
+# Caddy: keep /etc/caddy/Caddyfile the same as deploy/Caddyfile, so every
+# route this server answers (/api/check, /api/refresh, /api/assets/*, ...)
+# reaches it. Rendered for this host, like setup-forgejo.sh does; the old
+# file is kept next to it and put back if Caddy rejects the new one.
 CADDYFILE=/etc/caddy/Caddyfile
-if sudo test -f "$CADDYFILE" && sudo grep -q '@collab path' "$CADDYFILE" \
-    && ! sudo grep -qF '/api/assets/*' "$CADDYFILE"; then
-  sudo sed -i '/@collab path/ s#$# /api/assets/*#' "$CADDYFILE"
-  sudo systemctl reload caddy
-  echo "   routed /api/assets/* to collab-server in $CADDYFILE"
+host="$(sudo sed -n 's#^COLLAB_PUBLIC_URL=\(https\?://\)\?\([^/:]*\).*#\2#p' "$ENV_FILE" | tail -n1)"
+if [ -z "$host" ]; then
+  echo "   note: COLLAB_PUBLIC_URL is not set in $ENV_FILE; leaving $CADDYFILE alone"
+elif ! sudo test -f "$CADDYFILE"; then
+  echo "   note: no $CADDYFILE; run setup-forgejo.sh first"
+else
+  want="$(mktemp)"
+  sed "s/__HOST__/${host}/g" "$HERE/deploy/Caddyfile" > "$want"
+  if sudo cmp -s "$want" "$CADDYFILE"; then
+    rm -f "$want"
+  else
+    backup="$CADDYFILE.bak-$(date +%Y%m%d-%H%M%S)"
+    echo "   updating $CADDYFILE (old one kept as $backup):"
+    sudo diff -u "$CADDYFILE" "$want" | sed 's/^/     /' || true
+    sudo cp -p "$CADDYFILE" "$backup"
+    sudo install -m 0644 "$want" "$CADDYFILE"
+    rm -f "$want"
+    if sudo caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1 \
+        && sudo systemctl reload caddy; then
+      echo "   caddy reloaded"
+    else
+      sudo cp -p "$backup" "$CADDYFILE"
+      sudo systemctl reload caddy || true
+      echo "   caddy rejected the new file; put the old one back. Check: sudo caddy validate --config $CADDYFILE" >&2
+    fi
+  fi
 fi
 sudo grep -q '^COLLAB_ORG=' "$ENV_FILE" || echo "   note: COLLAB_ORG is not set; using the default organization \"games\""
 
