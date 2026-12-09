@@ -396,8 +396,14 @@ It saves everything under `assets/generated/<kind>/<name>/`, with an
 & $env:COLLAB_APP asset image knight "a small knight with a blue cape" --size 32x32 --no-bg | Out-String
 ```
 
-- `<name>` is lowercase, like `knight` or `grass_water`. An existing name is
-  refused; add `--replace` only to remake that asset on purpose.
+- `<name>` is lowercase letters, digits, `-` or `_`, at most 60 characters,
+  like `knight` or `grass_water`. An existing name is refused before
+  anything is spent; add `--replace` only to remake that asset on purpose.
+- Limits: `character --size` 32 to 256; `animate --frames` an even number
+  from 4 to 16; `tileset --tile` 16, 24, 32 or 64. `--seed N` (on
+  `image`, `character`, `animate`, `tileset`, `edit` and `music`) makes a
+  result repeatable. `asset.json` records the command, so "the same, but
+  red" starts from it.
 - What you get: `image` one picture (`--best` is slower and better);
   `character` one picture per direction (`south.png`, `north-east.png`, ...;
   8 directions, or 4 with `--directions 4` when you give `--ref`);
@@ -415,15 +421,28 @@ It saves everything under `assets/generated/<kind>/<name>/`, with an
   to true size first.
 - It waits until the art is ready, printing "still working..." meanwhile:
   seconds for an image, often a few minutes for characters, animations and
-  tilesets. Tell the person it's on its way.
+  tilesets. Tell the person it's on its way. It gives up after 15 minutes;
+  then tell them and don't start it again on your own. Run it in the
+  foreground with a long enough timeout, not in the background.
 - Exit code 2 means art is off or the studio is out of credits. Say so in
   one sentence, use placeholder art, and carry on. Don't retry.
+- Exit code 1 is any other failure, and the message says why. If it says
+  the service is busy, wait a minute and try once more. If it points at the
+  command (a bad size, a missing file), fix the command. Otherwise tell the
+  person and carry on with a placeholder. Never retry in a loop: a request
+  that got through may already have cost money.
+- `"$COLLAB_APP" asset status` says whether art is on, at no cost. Run it
+  before promising the person art in a session.
 
 When to use it:
 
 - Only when the person asks for art or agrees to it. Each one costs the
-  studio money. Ask before making more than a handful in one go, and
-  before redoing something they already liked.
+  studio money, and each shows up with its cost on the person's
+  **Profile** in the launcher. Ask before making more than a handful in
+  one go, and before redoing something they already liked.
+- Make one first, show it, then make the rest in the same style. Don't
+  make several versions for them to choose from: comparing options is what
+  the **Assets** tab is for (below).
 - Match the game: use the sizes, view, outline and detail from **Art
   style** in `GAME.md`, and put them in every description. If that section
   is missing or empty, settle it with the person first as a design
@@ -453,9 +472,15 @@ fal.ai, paid for by the studio, saved the same way under
 `assets/generated/sounds/`, `music/` and `voices/`:
 
 ```sh
+# bash
 "$COLLAB_APP" asset sound <name> "a short bright coin pickup chime" [--seconds 2]
-"$COLLAB_APP" asset music <name> "calm chiptune for a forest level, loops" [--seconds 60] [--vocals]
-"$COLLAB_APP" asset voice <name> "You shall not pass!" [--voice am_onyx] [--speed 1]
+"$COLLAB_APP" asset music <name> "calm chiptune for a forest level, loops" [--seconds 60] [--vocals] [--seed N]
+"$COLLAB_APP" asset voice <name> "Halt! Who goes there?" [--voice am_onyx] [--speed 1]
+```
+
+```powershell
+# PowerShell: always end with | Out-String, or the output is lost
+& $env:COLLAB_APP asset sound coin "a short bright coin pickup chime" --seconds 1 | Out-String
 ```
 
 - Each makes one file named after it (`sounds/coin/coin.wav`). Play it
@@ -472,8 +497,31 @@ fal.ai, paid for by the studio, saved the same way under
   instruments and tempo, and say it should loop.
 - The same rules as art apply: only when asked, ask before making more
   than a handful, match the game's style (add a **Sound** line to
-  `GAME.md` once settled), and exit code 2 means sound is off or out of
+  `GAME.md` once settled), the exit codes mean the same, and remaking
+  needs `--replace` and a lock. Exit code 2 means sound is off or out of
   credits: say so once and carry on without it.
+- `voice --speed` is 0.5 to 2. Only use voices for lines the person wrote
+  or approved, never a real person's name or likeness.
+
+### The Assets tab
+
+The person can also make art and sound themselves, in the launcher's
+**Assets** tab. It has the same kinds and options as the commands above.
+There they can make a few versions, compare them, edit one ("make the cape
+blue"), make another like it, and **Add to the game** the ones they like.
+
+- Suggest the Assets tab when the person wants to explore or pick between
+  looks themselves. Make art yourself when they've described what they
+  want, or when it's part of the feature you're building.
+- What they add goes into a folder they choose: one picture as
+  `<folder>/<name>.png`, anything with several files as `<folder>/<name>/`
+  with its `asset.json`. It may not be under `assets/generated/`. If they
+  say they've added something, find it with `git status`, or ask where they
+  put it. Then wire it in where it is, without moving or renaming it, and
+  commit it with your work.
+- The tab keeps its drafts in `.collab/art/`. That is the launcher's
+  working space: never read from it, edit it, or commit it. Only use what
+  the person has added to the game.
 
 ## Never commit
 
