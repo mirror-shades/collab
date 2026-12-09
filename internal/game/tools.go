@@ -1,6 +1,7 @@
 package game
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,8 +20,8 @@ type Tool struct {
 	Needs   string `json:"needs"`   // a program the installer needs, if any
 }
 
-// Tools lists the assistants offered in setup. "custom" means the person
-// types their own command.
+// Tools lists the assistants offered in setup. All three read the game's
+// AGENTS.md (Claude Code through CLAUDE.md, which points at it).
 func Tools() []Tool {
 	claudeInstall := "curl -fsSL https://claude.ai/install.sh | bash"
 	if runtime.GOOS == "windows" {
@@ -30,7 +31,6 @@ func Tools() []Tool {
 		{ID: "claude", Name: "Claude Code", Command: "claude", Install: claudeInstall},
 		{ID: "gpt", Name: "Codex", Command: "codex", Install: "npm install -g @openai/codex", Needs: "npm"},
 		{ID: "opencode", Name: "OpenCode", Command: "opencode", Install: "npm install -g opencode-ai", Needs: "npm"},
-		{ID: "custom", Name: "Something else"},
 	}
 }
 
@@ -46,14 +46,34 @@ func ToolByID(id string) (Tool, bool) {
 
 // ToolName is the friendly name for the configured assistant.
 func ToolName(cfg *config.Config) string {
-	if t, ok := ToolByID(cfg.Harness); ok && t.ID != "custom" {
+	if t, ok := ToolByID(cfg.Harness); ok {
 		return t.Name
 	}
-	if cfg.HarnessCmd != "" {
-		return cfg.HarnessCmd
-	}
-	return cfg.Harness
+	return ""
 }
+
+// InstallLine is the shell line (cmd.exe on Windows, sh elsewhere) that
+// installs t, getting Node.js first (winget on Windows, Homebrew on macOS)
+// when t needs npm and it is missing. "" and an error when that can't be done
+// here.
+func InstallLine(t Tool) (string, error) {
+	if t.Install == "" {
+		return "", fmt.Errorf("collab can't install %s", t.Name)
+	}
+	if t.Needs != "npm" || Installed("npm") {
+		return t.Install, nil
+	}
+	switch {
+	case runtime.GOOS == "windows" && Installed("winget"):
+		return "winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-package-agreements --accept-source-agreements && " + t.Install, nil
+	case runtime.GOOS == "darwin" && Installed("brew"):
+		return "brew install node && " + t.Install, nil
+	}
+	return "", fmt.Errorf("%s needs Node.js to install: get it from nodejs.org, then press Build again", t.Name)
+}
+
+// brewDirs are Homebrew's program folders on macOS (Apple silicon, Intel).
+var brewDirs = []string{"/opt/homebrew/bin", "/usr/local/bin"}
 
 // extraBinDirs are places installers put programs that may not be on the
 // PATH of an already running process.
@@ -65,7 +85,12 @@ func extraBinDirs() []string {
 	dirs := []string{filepath.Join(home, ".local", "bin")}
 	if runtime.GOOS == "windows" {
 		if ad := os.Getenv("APPDATA"); ad != "" {
-			dirs = append(dirs, filepath.Join(ad, "npm"))
+			dirs = append(dirs, filepath.Join(ad, "npm")) // npm install -g
+		}
+		// where the Node.js installer puts node and npm, so npm works in the
+		// same window that just installed it
+		if pf := os.Getenv("ProgramFiles"); pf != "" {
+			dirs = append(dirs, filepath.Join(pf, "nodejs"))
 		}
 		// where the Git installer puts git.exe
 		for _, env := range []string{"ProgramFiles", "LOCALAPPDATA"} {
@@ -77,6 +102,14 @@ func extraBinDirs() []string {
 				dirs = append(dirs, filepath.Join(root, sub, "cmd"))
 			}
 		}
+	}
+	if runtime.GOOS == "darwin" {
+		// Homebrew's folders: an app opened from Finder gets only the system
+		// PATH, so brew, node, npm and what npm installs are not on it
+		dirs = append(dirs, brewDirs...)
+	}
+	if runtime.GOOS != "windows" {
+		dirs = append(dirs, filepath.Join(home, ".npm-global", "bin")) // a common npm prefix
 	}
 	return dirs
 }

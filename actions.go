@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -28,17 +30,49 @@ func (a *App) Requirements() Needs {
 	return Needs{Git: !game.Installed("git")}
 }
 
-// InstallGit opens a window that installs git with winget. The person
-// presses "Check again" in the app once it finishes.
+// InstallGit gets git onto this computer the usual way for its system: winget
+// on Windows, Apple's command line tools on macOS, the package manager on
+// Linux, each in a window the person can watch (sudo asks for a password
+// there). Without any of those it opens the download page. The person presses
+// "Check again" in the app once it finishes.
 func (a *App) InstallGit() (string, error) {
-	if !game.Installed("winget") {
-		if a.ctx != nil {
-			wruntime.BrowserOpenURL(a.ctx, "https://git-scm.com/download/win")
+	const done = "Git is installed. You can close this window and press Check again in collab."
+	var line string
+	switch runtime.GOOS {
+	case "windows":
+		if game.Installed("winget") {
+			line = "winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements" +
+				" && echo. && echo " + done
 		}
-		return "Opened the Git download page. Run the installer, then press Check again.", nil
+	case "darwin":
+		// shows Apple's own installer dialog; git comes with the tools
+		if err := exec.Command("xcode-select", "--install").Start(); err == nil {
+			return "macOS is asking to install its command line tools, which include Git. When they finish, press Check again.", nil
+		}
+	default:
+		for _, pm := range []struct{ bin, cmd string }{
+			{"apt-get", "sudo apt-get install -y git"},
+			{"dnf", "sudo dnf install -y git"},
+			{"pacman", "sudo pacman -S --needed --noconfirm git"},
+			{"zypper", "sudo zypper install -y git"},
+			{"apk", "sudo apk add git"},
+		} {
+			if game.Installed(pm.bin) {
+				line = pm.cmd + " && echo && echo '" + done + "'"
+				break
+			}
+		}
 	}
-	line := "winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements" +
-		" && echo. && echo Git is installed. You can close this window and press Check again in collab."
+	if line == "" {
+		if a.ctx != nil {
+			page := map[string]string{"windows": "win", "darwin": "mac"}[runtime.GOOS]
+			if page == "" {
+				page = "linux"
+			}
+			wruntime.BrowserOpenURL(a.ctx, "https://git-scm.com/download/"+page)
+		}
+		return "Opened the Git download page. Install it, then press Check again.", nil
+	}
 	home, _ := os.UserHomeDir()
 	if err := openTerminal(home, line, os.Environ()); err != nil {
 		return "", err
@@ -50,9 +84,14 @@ func (a *App) InstallGit() (string, error) {
 
 // NewGame starts a new game on the studio server: a repository everyone
 // there can see, downloaded into the dev folder with the templates as its
-// first change, then opened.
-func (a *App) NewGame(name string) (Project, error) {
+// first change, then opened. description says what the game is; kind is
+// "2d" or "3d".
+func (a *App) NewGame(name, description, kind string) (Project, error) {
 	cfg := a.config()
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if kind != "2d" && kind != "3d" {
+		return Project{}, fmt.Errorf("pick 2D or 3D")
+	}
 	if !joined(cfg) {
 		return Project{}, fmt.Errorf("join the studio server first")
 	}
@@ -67,38 +106,124 @@ func (a *App) NewGame(name string) (Project, error) {
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 		return Project{}, fmt.Errorf("%s already exists and is not empty", dir)
 	}
-	return a.newServerGame(strings.TrimSpace(name), folder, dir)
+	return a.newServerGame(strings.TrimSpace(name), strings.TrimSpace(description), kind, folder, dir)
 }
 
 // newServerGame creates the repository on the server, downloads it, adds
 // the templates and sends them back as the first change.
-func (a *App) newServerGame(title, folder, dir string) (Project, error) {
+func (a *App) newServerGame(title, description, kind, folder, dir string) (Project, error) {
 	cfg := a.config()
-	repo, err := forge.New(cfg.ForgeURL, cfg.Token).CreateOrgRepo(cfg.Org, folder, title)
+	summary := description
+	if summary == "" {
+		summary = title
+	}
+	repo, err := forge.New(cfg.ForgeURL, cfg.Token).CreateOrgRepo(cfg.Org, folder, summary)
 	if err != nil {
 		return Project{}, fmt.Errorf("could not create the game on the server: %v", err)
 	}
 	if err := game.GitRun(cfg.DevDir, "clone", repo.CloneURL, dir); err != nil {
 		return Project{}, fmt.Errorf("created the game, but could not download it: %v", err)
 	}
+	if err := a.studioIdentity(dir); err != nil {
+		return Project{}, err
+	}
 	if _, err := templates.Copy(dir); err != nil {
+		return Project{}, err
+	}
+	if err := startGame(dir, title, description, kind); err != nil {
 		return Project{}, err
 	}
 	if err := game.GitRun(dir, "add", "-A"); err != nil {
 		return Project{}, err
 	}
-	commit := []string{"commit", "-q", "-m", "Start " + title}
-	if out, _ := game.GitOut(dir, "config", "user.name"); out == "" {
-		// git refuses to commit without a name; use the one from setup
-		commit = append([]string{"-c", "user.name=" + a.name(), "-c", "user.email=" + cfg.ForgeUser + "@collab.local"}, commit...)
-	}
-	if err := game.GitRun(dir, commit...); err != nil {
+	if err := game.GitRun(dir, "commit", "-q", "-m", "Start "+title); err != nil {
 		return Project{}, fmt.Errorf("could not save the starter files: %v", err)
 	}
 	if err := game.GitRun(dir, "push", "-q", "origin", "HEAD"); err != nil {
 		return Project{}, fmt.Errorf("could not upload the starter files: %v", err)
 	}
 	return a.opened(dir, repo.CloneURL)
+}
+
+// startGame fills in what the new-game screen asked: the name, description
+// and 2D/3D go into the design doc every assistant reads first, and a
+// Godot project with that name is set up for the kind of game.
+func startGame(dir, title, description, kind string) error {
+	doc := filepath.Join(dir, "GAME.md")
+	b, err := os.ReadFile(doc)
+	if err != nil {
+		return err
+	}
+	idea := "A " + strings.ToUpper(kind) + " game."
+	if description != "" {
+		idea += " " + description
+	}
+	md := strings.Replace(string(b), "# Game", "# "+title, 1)
+	md = strings.Replace(md, "One or two sentences: what the game is and what makes it fun.", idea, 1)
+	if err := os.WriteFile(doc, []byte(md), 0o644); err != nil {
+		return err
+	}
+
+	proj := filepath.Join(dir, "project.godot")
+	if _, err := os.Stat(proj); err == nil {
+		return nil // the repository already has one
+	}
+	settings := godot3D
+	if kind == "2d" {
+		settings = godot2D
+	}
+	desc := ""
+	if description != "" {
+		desc = fmt.Sprintf("config/description=%q\n", description)
+	}
+	text := fmt.Sprintf(godotProject, fmt.Sprintf("config/name=%q\n", title)+desc, settings)
+	return os.WriteFile(proj, []byte(text), 0o644)
+}
+
+// godotProject is a new project.godot: the application settings, then the
+// settings for a 2D or 3D game.
+const godotProject = `; Engine configuration file.
+
+config_version=5
+
+[application]
+
+%s%s`
+
+// 2D: the window scales the canvas, and the lighter renderer.
+const godot2D = `
+[display]
+
+window/stretch/mode="canvas_items"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+`
+
+// 3D: the full renderer.
+const godot3D = `
+[rendering]
+
+renderer/rendering_method="forward_plus"
+`
+
+// studioIdentity makes commits in a studio game folder, by the app or the
+// assistant, show the person's studio name and account, not whatever git
+// is set to globally on this computer.
+func (a *App) studioIdentity(dir string) error {
+	cfg := a.config()
+	if cfg.ForgeUser == "" {
+		return nil
+	}
+	name := cfg.Name
+	if name == "" {
+		name = cfg.ForgeUser
+	}
+	if err := game.SetIdentity(dir, name, cfg.ForgeUser+"@collab.local"); err != nil {
+		return fmt.Errorf("could not set who commits in %s: %v", dir, err)
+	}
+	return nil
 }
 
 // opened makes dir the current game.

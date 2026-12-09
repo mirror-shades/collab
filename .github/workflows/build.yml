@@ -1,0 +1,96 @@
+# Builds and tests collab on Windows, macOS and Linux on every push to master
+# and every pull request. Pushing a version tag (git tag v0.2.0 && git push
+# origin v0.2.0) also makes a draft release with the three downloads: check
+# it on GitHub, then press Publish.
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+          - os: macos-latest # Apple silicon
+            platform: macos-arm64
+          - os: ubuntu-24.04
+            platform: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install the window's Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: go run build.go
+
+      - name: Package
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME}"
+          [[ "$GITHUB_REF" == refs/tags/* ]] || version="${GITHUB_SHA::7}"
+          name="collab-${version}-${{ matrix.platform }}"
+          mkdir out
+          case "$RUNNER_OS" in
+            Windows) cp dist/collab.exe "out/${name}.exe" ;;
+            # ditto keeps the bundle's links and signature intact
+            macOS)   ditto -c -k --keepParent dist/collab.app "out/${name}.zip" ;;
+            # tar keeps the program executable
+            Linux)   tar -czf "out/${name}.tar.gz" -C dist collab ;;
+          esac
+          ls -l out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: collab-${{ matrix.platform }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "collab $GITHUB_REF_NAME" \
+            --generate-notes \
+            --draft

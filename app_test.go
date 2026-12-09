@@ -68,14 +68,14 @@ func TestProjectsAndComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	app = &App{}
-	if err := app.SaveSetup("claude", "", dev); err != nil {
+	if err := app.SaveSetup("claude", dev); err != nil {
 		t.Fatal(err)
 	}
-	if s := app.GetSetup(); !s.Joined || !s.Configured || s.HarnessCmd != "claude" || s.User != "sam" {
+	if s := app.GetSetup(); !s.Joined || !s.Configured || s.Harness != "claude" || s.User != "sam" {
 		t.Fatalf("setup = %+v", s)
 	}
-	if err := app.SaveSetup("custom", "", dev); err == nil {
-		t.Fatal("custom without a command should fail")
+	if err := app.SaveSetup("custom", dev); err == nil {
+		t.Fatal("custom is no longer an assistant")
 	}
 
 	// a downloaded studio game, a repo from somewhere else, and a plain folder
@@ -125,5 +125,34 @@ func TestProjectsAndComments(t *testing.T) {
 	got := app.Tasks()[0].Comments
 	if len(got) != 1 || got[0].Text != "maybe gate it behind a perk" || got[0].By == "" {
 		t.Fatalf("comments = %+v", got)
+	}
+}
+
+// An invite code survives closing the app before setup redeems it.
+func TestInviteRemembered(t *testing.T) {
+	t.Setenv("COLLAB_CONFIG_DIR", t.TempDir())
+
+	if err := (&App{}).SaveInvite("  abc123 "); err != nil {
+		t.Fatal(err)
+	}
+	// a new App is a new run: it reads the config from disk
+	if s := (&App{}).GetSetup(); s.Invite != "abc123" || s.Joined {
+		t.Fatalf("setup after restart = %+v", s)
+	}
+	if err := (&App{}).SaveInvite(""); err != nil {
+		t.Fatal(err)
+	}
+	if s := (&App{}).GetSetup(); s.Invite != "" {
+		t.Fatalf("invite not forgotten: %q", s.Invite)
+	}
+}
+
+func TestExistingDir(t *testing.T) {
+	dir := t.TempDir()
+	if got := existingDir(filepath.Join(dir, "game_dev", "deeper")); got != dir {
+		t.Fatalf("existingDir = %q, want %q", got, dir)
+	}
+	if got := existingDir(""); got != "" {
+		t.Fatalf("existingDir(\"\") = %q", got)
 	}
 }

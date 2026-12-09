@@ -57,7 +57,7 @@ func TestNewGameNeedsTheStudio(t *testing.T) {
 	if err := (&config.Config{DevDir: t.TempDir()}).Save(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&App{}).NewGame("Space Race"); err == nil {
+	if _, err := (&App{}).NewGame("Space Race", "Race rockets around a planet.", "2d"); err == nil {
 		t.Fatal("a game without joining the studio server should be refused")
 	}
 }
@@ -72,7 +72,7 @@ func TestNewGame(t *testing.T) {
 	}
 
 	app := &App{}
-	p, err := app.NewGame("Space Race")
+	p, err := app.NewGame("Space Race", "Race rockets around a planet.", "2d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestNewGame(t *testing.T) {
 	if out, err := game.GitOut(filepath.Join(bareDir, "space_race.git"), "log", "--oneline", "--all"); err != nil || out == "" {
 		t.Fatalf("nothing pushed: %q %v", out, err)
 	}
-	if _, err := app.NewGame("Space Race"); err == nil {
+	if _, err := app.NewGame("Space Race", "Race rockets around a planet.", "2d"); err == nil {
 		t.Error("second NewGame into a non-empty folder should fail")
 	}
 }

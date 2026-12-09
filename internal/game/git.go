@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -114,6 +116,10 @@ func ConfigureCredentials(forgeURL, username, token string) error {
 			helper = "manager"
 		case "darwin":
 			helper = "osxkeychain"
+		default:
+			if p := libsecretHelper(); p != "" {
+				helper = p // the desktop keyring instead of a plain-text file
+			}
 		}
 		if err := GitRun("", "config", "--global", "credential.helper", helper); err != nil {
 			return err
@@ -130,6 +136,16 @@ func ConfigureCredentials(forgeURL, username, token string) error {
 		return fmt.Errorf("git credential approve: %v %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
+}
+
+// SetIdentity sets who commits in dir, for that repository only: the
+// global git name and email (often someone's GitHub identity) stay out of
+// it.
+func SetIdentity(dir, name, email string) error {
+	if err := GitRun(dir, "config", "--local", "user.name", name); err != nil {
+		return err
+	}
+	return GitRun(dir, "config", "--local", "user.email", email)
 }
 
 // ForgetCredentials removes the forge login that ConfigureCredentials
@@ -247,4 +263,34 @@ func SyncRepo(cfg *config.Config) {
 	if u := RemoteURL(cfg.GameDir); u != "" && SameHost(u, cfg.ForgeURL) {
 		cfg.RepoURL = u
 	}
+}
+
+// libsecretHelper finds git's keyring helper on Linux, which distributions
+// ship but don't put on PATH: in git's own exec path (Fedora, Arch) or
+// among its docs, to be compiled (Debian, Ubuntu). It returns the helper's
+// full path, or "" when there is none or no keyring service is running to
+// keep secrets in.
+func libsecretHelper() string {
+	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+		return "" // no session bus, so no keyring (a server, a bare SSH login)
+	}
+	const name = "git-credential-libsecret"
+	dirs := []string{
+		"/usr/share/doc/git/contrib/credential/libsecret",
+		"/usr/lib/git-core",
+		"/usr/libexec/git-core",
+	}
+	if out, err := GitOut("", "--exec-path"); err == nil && out != "" {
+		dirs = append([]string{out}, dirs...)
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	for _, d := range dirs {
+		p := filepath.Join(d, name)
+		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
 }

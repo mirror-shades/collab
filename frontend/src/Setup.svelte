@@ -8,7 +8,6 @@
 
   let tools = $state([])
   let harness = $state('claude')
-  let customCmd = $state('')
   let devDir = $state('')
   let error = $state('')
   let saving = $state(false)
@@ -46,7 +45,6 @@
     devDir = s.devDir
     joined = s.joined
     server = s.server
-    if (s.harness === 'custom') customCmd = s.harnessCmd
   })
 
   async function browse() {
@@ -75,7 +73,7 @@
         joined = true
       }
       await api().SetName(name)
-      await api().SaveSetup(harness, customCmd, devDir)
+      await api().SaveSetup(harness, devDir)
       if (!hadShortcut && shortcut) {
         try {
           await api().AddShortcut()
@@ -114,9 +112,6 @@
         {/each}
       </select>
 
-      {#if harness === 'custom'}
-        <input id="cmd" aria-label="Command to start it" bind:value={customCmd} placeholder="e.g. aider" />
-      {/if}
 
       <div class="folder">
         <input id="dir" aria-label="Dev folder" bind:value={devDir} placeholder="dev folder" />
@@ -129,7 +124,7 @@
     </div>
 
     <p class="hint">
-      Game engine and AI harness will be dowloaded if not found
+      Game engine and AI harness will be downloaded if not found
     </p>
 
     {#if !hadShortcut}

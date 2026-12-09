@@ -4,9 +4,10 @@
   import Join from './Join.svelte'
   import Setup from './Setup.svelte'
   import Projects from './Projects.svelte'
+  import NewGame from './NewGame.svelte'
   import Project from './Project.svelte'
 
-  // screens: loading, join, setup, projects, project. Joining comes first:
+  // screens: loading, join, setup, projects, newgame, project. Joining comes first:
   // without an account on the studio server nothing else works.
   let screen = $state('loading')
   let error = $state('')
@@ -47,13 +48,29 @@
     }
   }
 
+  function enterInvite(code) {
+    inviteCode = code
+    inviteError = ''
+    screen = 'setup'
+    // remembered until setup redeems it; losing it only means typing it again
+    api().SaveInvite(code).catch((e) => console.warn(errText(e)))
+  }
+
+  function badInvite(msg) {
+    inviteError = msg
+    screen = 'join'
+    api().SaveInvite('').catch((e) => console.warn(errText(e)))
+  }
+
   onMount(async () => {
     if (!api()) {
       error = 'Open this window through the collab app.'
       return
     }
     const s = await api().GetSetup()
-    screen = !s.joined ? 'join' : s.configured ? 'projects' : 'setup'
+    // a code entered on an earlier run that setup never redeemed
+    if (!s.joined && s.invite) inviteCode = s.invite
+    screen = !s.joined ? (inviteCode ? 'setup' : 'join') : s.configured ? 'projects' : 'setup'
   })
 </script>
 
@@ -90,15 +107,17 @@
 {#if error}
   <p class="center">{error}</p>
 {:else if screen === 'join'}
-  <Join code={inviteCode} error={inviteError} onDone={(code) => ((inviteCode = code), (inviteError = ''), (screen = 'setup'))} />
+  <Join code={inviteCode} error={inviteError} onDone={enterInvite} />
 {:else if screen === 'setup'}
   <Setup
     invite={inviteCode}
-    onBadInvite={(msg) => ((inviteError = msg), (screen = 'join'))}
+    onBadInvite={badInvite}
     onDone={() => ((inviteCode = ''), (screen = 'projects'))}
   />
 {:else if screen === 'projects'}
-  <Projects onOpen={() => (screen = 'project')} onSetup={() => (screen = 'setup')} />
+  <Projects onOpen={() => (screen = 'project')} onSetup={() => (screen = 'setup')} onNew={() => (screen = 'newgame')} />
+{:else if screen === 'newgame'}
+  <NewGame onCreated={() => (screen = 'project')} onCancel={() => (screen = 'projects')} />
 {:else if screen === 'project'}
   <Project onBack={() => (screen = 'projects')} onSetup={() => (screen = 'setup')} />
 {/if}

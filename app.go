@@ -107,30 +107,31 @@ func (a *App) name() string {
 type Setup struct {
 	Tools      []game.Tool `json:"tools"`
 	Harness    string      `json:"harness"`
-	HarnessCmd string      `json:"harnessCmd"`
 	DevDir     string      `json:"devDir"`
 	Configured bool        `json:"configured"`
 	Joined     bool        `json:"joined"` // has an account on the studio server
 	Server     string      `json:"server"` // its host
 	User       string      `json:"user"`   // the account there
+	Invite     string      `json:"invite"` // a code entered but not yet redeemed
 }
 
 // GetSetup returns the current choices, with defaults filled in.
 func (a *App) GetSetup() Setup {
 	cfg := a.config()
+	_, known := game.ToolByID(cfg.Harness)
 	s := Setup{
 		Tools:      game.Tools(),
 		Harness:    cfg.Harness,
-		HarnessCmd: cfg.HarnessCmd,
 		DevDir:     cfg.DevDir,
-		Configured: joined(cfg) && cfg.Harness != "" && cfg.DevDir != "",
+		Configured: joined(cfg) && known && cfg.DevDir != "",
 		Joined:     joined(cfg),
 		User:       cfg.ForgeUser,
+		Invite:     cfg.Invite,
 	}
 	if u, err := url.Parse(cfg.ForgeURL); err == nil {
 		s.Server = u.Host
 	}
-	if s.Harness == "" {
+	if !known {
 		s.Harness = "claude"
 	}
 	if s.DevDir == "" {
@@ -141,6 +142,14 @@ func (a *App) GetSetup() Setup {
 		}
 	}
 	return s
+}
+
+// SaveInvite remembers an invite code until setup redeems it, so closing
+// the app between the code screen and Setup doesn't lose it. "" forgets it.
+func (a *App) SaveInvite(code string) error {
+	cfg := a.config()
+	cfg.Invite = strings.TrimSpace(code)
+	return cfg.Save()
 }
 
 // ChooseFolder opens the system folder picker.
@@ -173,7 +182,7 @@ func existingDir(dir string) string {
 }
 
 // SaveSetup stores the assistant and dev folder.
-func (a *App) SaveSetup(harness, customCmd, devDir string) error {
+func (a *App) SaveSetup(harness, devDir string) error {
 	devDir = strings.TrimSpace(devDir)
 	if devDir == "" {
 		return fmt.Errorf("choose a dev folder")
@@ -185,16 +194,8 @@ func (a *App) SaveSetup(harness, customCmd, devDir string) error {
 	if !ok {
 		return fmt.Errorf("unknown assistant %q", harness)
 	}
-	command := t.Command
-	if t.ID == "custom" {
-		command = strings.TrimSpace(customCmd)
-		if command == "" {
-			return fmt.Errorf("type the command that starts your assistant")
-		}
-	}
 	cfg := a.config()
 	cfg.Harness = t.ID
-	cfg.HarnessCmd = command
 	cfg.DevDir = devDir
 	return cfg.Save()
 }
@@ -347,6 +348,12 @@ func (a *App) OpenProject(dir string) error {
 		return fmt.Errorf("%s is not a game folder", dir)
 	}
 	cfg := a.config()
+	// a studio game downloaded before the app set this, like pong
+	if r := game.RemoteURL(dir); r != "" && game.SameHost(r, cfg.ForgeURL) {
+		if err := a.studioIdentity(dir); err != nil {
+			return err
+		}
+	}
 	cfg.GameDir = dir
 	game.SyncRepo(cfg)
 	return cfg.Save()
@@ -424,6 +431,7 @@ func (a *App) JoinServer(invite, name string) error {
 	cfg.ForgeURL = resp.ForgeURL
 	cfg.Token = resp.Token
 	cfg.ForgeUser = resp.User
+	cfg.Invite = "" // redeemed
 	cfg.Org = resp.Org
 	if cfg.Org == "" && resp.RepoURL != "" {
 		// an older server hands out one game: its owner is the org
@@ -451,6 +459,9 @@ func (a *App) Download(cloneURL string) (Project, error) {
 		if err := game.GitRun(cfg.DevDir, "clone", cloneURL, dir); err != nil {
 			return Project{}, fmt.Errorf("could not download the game: %v", err)
 		}
+	}
+	if err := a.studioIdentity(dir); err != nil {
+		return Project{}, err
 	}
 	cfg.GameDir = dir
 	game.SyncRepo(cfg)
@@ -611,9 +622,9 @@ func (a *App) Build(taskID string) (string, error) {
 	if cfg.GameDir == "" {
 		return "", fmt.Errorf("open a project first")
 	}
-	command, err := game.HarnessCommand(cfg)
+	t, err := game.HarnessTool(cfg)
 	if err != nil {
-		return "", fmt.Errorf("choose your assistant in setup first")
+		return "", err
 	}
 
 	if taskID != "" {
@@ -626,18 +637,14 @@ func (a *App) Build(taskID string) (string, error) {
 		return "", err
 	}
 
-	line := command
-	msg := "Opening " + game.ToolName(cfg) + "..."
-	program := strings.Fields(command)[0]
-	if !game.Installed(program) {
-		t, ok := game.ToolByID(cfg.Harness)
-		if !ok || t.Install == "" {
-			return "", fmt.Errorf("%q is not installed", program)
+	line := t.Command
+	msg := "Opening " + t.Name + "..."
+	if !game.Installed(t.Command) {
+		install, err := game.InstallLine(t)
+		if err != nil {
+			return "", err
 		}
-		if t.Needs != "" && !game.Installed(t.Needs) {
-			return "", fmt.Errorf("%s needs Node.js to install; get it from nodejs.org, then press Build again", t.Name)
-		}
-		line = t.Install + " && " + command
+		line = install + " && " + t.Command
 		msg = "Installing " + t.Name + ", then opening it..."
 	}
 

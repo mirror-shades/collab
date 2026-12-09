@@ -40,7 +40,10 @@ docs/join-api.md            the join contract
 ## Build
 
 Needs Go 1.26+ (the toolchain downloads automatically) and Node.js. The
-app is one double-clickable `dist\collab.exe`:
+app is one double-clickable `dist\collab.exe` on Windows, `dist/collab.app`
+on macOS (needs the Xcode command line tools) and `dist/collab` on Linux
+(needs gcc and WebKitGTK's dev package, e.g. `libgtk-3-dev
+libwebkit2gtk-4.1-dev`). Build on the system you are building for:
 
 ```sh
 go run build.go             # build it
@@ -54,6 +57,24 @@ The exe has no console window and carries its own icon
 Send that one file to friends: on first run, Setup asks their name, checks
 for Git (and installs it with winget if missing), and offers a desktop
 shortcut.
+
+### Releases
+
+GitHub Actions (`.github/workflows/build.yml`) builds and tests all three
+on every push to master and every pull request; the builds are kept as
+downloads on the run's page. To release, set the version in
+`build/app.rc`, then push a tag:
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+That makes a draft release with `collab-v0.2.0-windows-x64.exe`,
+`-macos-arm64.zip` and `-linux-x64.tar.gz`. Check it, then press Publish
+on GitHub. The builds are not signed by Apple or Microsoft, so the first
+run warns: on Windows choose More info, then Run anyway; on macOS open it
+once, then allow it under System Settings, Privacy & Security.
 
 The server, on the Linux VM: `bash deploy/update-server.sh` (see
 `deploy/README.md`).

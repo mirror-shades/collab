@@ -7,28 +7,13 @@ import (
 	"collab/internal/config"
 )
 
-// DefaultHarnessCmd maps a friendly assistant name to its command.
-func DefaultHarnessCmd(name string) string {
-	switch name {
-	case "opencode":
-		return "opencode"
-	case "gpt":
-		return "codex"
-	case "claude":
-		return "claude"
+// HarnessTool is the configured assistant: one of Tools. An unknown one
+// (nothing chosen yet, or the old "custom" choice) means setup again.
+func HarnessTool(cfg *config.Config) (Tool, error) {
+	if t, ok := ToolByID(cfg.Harness); ok {
+		return t, nil
 	}
-	return name
-}
-
-// HarnessCommand returns the command that starts the chosen assistant.
-func HarnessCommand(cfg *config.Config) (string, error) {
-	if cfg.HarnessCmd != "" {
-		return cfg.HarnessCmd, nil
-	}
-	if cfg.Harness == "" {
-		return "", fmt.Errorf("no AI assistant selected; run `collab setup`")
-	}
-	return DefaultHarnessCmd(cfg.Harness), nil
+	return Tool{}, fmt.Errorf("choose your assistant in setup first")
 }
 
 // HarnessEnv is what AGENTS.md promises the assistant: the person's name,

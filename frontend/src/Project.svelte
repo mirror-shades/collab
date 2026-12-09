@@ -187,9 +187,6 @@
     </button>
     <button class="big" onclick={build} disabled={busy === 'build'}>
       BUILD
-      <small>
-        {#if buildTask}work on “{buildTask.title}”{:else}open {status?.assistant || 'your assistant'}{/if}
-      </small>
     </button>
 
     <button class="big" onclick={openSubmit} disabled={busy === 'submit'} class:ready={submitInfo?.can}>
@@ -309,7 +306,6 @@
 
       <div class="body">
         {#if submitting}
-          <h2>Send your change to the team</h2>
           <p class="dim">It goes into the shared game, and the task is marked done.</p>
           <div class="form">
             <label for="st">Title</label>

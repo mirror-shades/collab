@@ -15,13 +15,13 @@ type Config struct {
 	GameDir    string `json:"game_dir"`
 	GodotPath  string `json:"godot_path"`
 	Harness    string `json:"harness"`
-	HarnessCmd string `json:"harness_cmd"`
 	ForgeUser  string `json:"forge_user,omitempty"`
 	ServerURL  string `json:"server_url,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
 	Org        string `json:"org,omitempty"`      // forge organization with every game
 	RepoURL    string `json:"repo_url,omitempty"` // the open game's repo, from its origin remote
 	Token      string `json:"token,omitempty"`
+	Invite     string `json:"invite,omitempty"` // a code entered but not yet redeemed
 	TaskID     string `json:"current_task"`
 }
 

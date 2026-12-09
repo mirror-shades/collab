@@ -2,16 +2,13 @@
   import { onMount } from 'svelte'
   import { api, errText } from './api.js'
 
-  let { onOpen, onSetup } = $props()
+  let { onOpen, onSetup, onNew } = $props()
 
   let lib = $state({ games: [], joined: false, server: '', problem: '' })
   let devDir = $state('')
   let loaded = $state(false)
   let error = $state('')
-  let busy = $state('') // '' | create | the cloneUrl being downloaded
-
-  let creating = $state(false)
-  let gameName = $state('')
+  let busy = $state('') // '' | the cloneUrl being downloaded
 
   onMount(load)
 
@@ -45,18 +42,11 @@
       onOpen()
     })
 
-  const create = () =>
-    run('create', async () => {
-      await api().NewGame(gameName)
-      onOpen()
-    })
-
 </script>
 
 <div class="page">
   <section class="box">
     <h1>Projects</h1>
-    <p class="sub">Every game on the studio server ({lib.server})</p>
 
     <div class="list">
       {#each lib.games as p (p.dir || p.cloneUrl)}
@@ -78,26 +68,10 @@
           </span>
         </button>
       {/each}
-      <button class="project add" onclick={() => (creating = !creating)}>+ Start a new game</button>
+      <button class="project add" onclick={onNew}>+ Start a new game</button>
     </div>
 
     {#if lib.problem}<p class="hint">{lib.problem}</p>{/if}
-
-    {#if loaded && lib.games.length === 0 && !creating && !lib.problem}
-      <p class="hint">No games on the studio server yet. Start the first one.</p>
-    {/if}
-
-    {#if creating}
-      <div class="join">
-        <input
-          bind:value={gameName}
-          placeholder="Name of the game"
-          {@attach (el) => el.focus()}
-          onkeydown={(e) => e.key === 'Enter' && gameName.trim() && create()}
-        />
-        <button onclick={create} disabled={!!busy || !gameName.trim()}>{busy === 'create' ? 'Creating...' : 'Create'}</button>
-      </div>
-    {/if}
 
     {#if error}<p class="error">{error}</p>{/if}
 
@@ -189,30 +163,6 @@
     margin-top: 20px;
     color: var(--dim);
     font-size: 14px;
-  }
-
-  .join {
-    display: flex;
-    gap: 8px;
-    margin-top: 20px;
-  }
-
-  .join input {
-    flex: 1;
-    min-width: 0;
-  }
-
-
-  .join button {
-    padding: 0 18px;
-    background: var(--accent);
-    border: none;
-    border-radius: 8px;
-    color: white;
-  }
-
-  .join button:disabled {
-    opacity: 0.6;
   }
 
   .error {

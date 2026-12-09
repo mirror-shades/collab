@@ -40,6 +40,9 @@ func FindGodot(cfg *config.Config) (string, error) {
 			candidates = append(candidates, p)
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		candidates = append(candidates, "/Applications/Godot.app/Contents/MacOS/Godot")
+	}
 	found := false
 	for _, p := range candidates {
 		if _, err := os.Stat(p); err != nil {
@@ -104,7 +107,12 @@ func versionMatches(out string) bool {
 
 // PlayDetached starts the game in its own window.
 func PlayDetached(godot, dir string) error {
-	return Quiet(exec.Command(godot, "--path", dir)).Start()
+	cmd := Quiet(exec.Command(godot, "--path", dir))
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait() // reaped when it closes, so it leaves no zombie on Unix
+	return nil
 }
 
 type release struct {
@@ -118,10 +126,6 @@ type release struct {
 // InstallGodot downloads the pinned engine (GodotVersion) into the config
 // directory.
 func InstallGodot(cfg *config.Config) (string, error) {
-	if runtime.GOOS == "darwin" {
-		return "", fmt.Errorf("automatic install is not supported on macOS yet; install Godot %s and set godot_path manually", GodotVersion)
-	}
-
 	rel, err := pinnedRelease()
 	if err != nil {
 		return "", err
@@ -143,7 +147,12 @@ func InstallGodot(cfg *config.Config) (string, error) {
 	if err := download(assetURL, zipPath); err != nil {
 		return "", err
 	}
-	exe, err := unzipExecutable(zipPath, dir)
+	var exe string
+	if runtime.GOOS == "darwin" {
+		exe, err = unzipApp(zipPath, dir)
+	} else {
+		exe, err = unzipExecutable(zipPath, dir)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -183,13 +192,19 @@ func pinnedRelease() (*release, error) {
 
 func pickAsset(rel *release) (string, string, error) {
 	var want []string
-	switch runtime.GOOS {
-	case "windows":
+	switch runtime.GOOS + "/" + runtime.GOARCH {
+	case "windows/amd64":
 		want = []string{"win64", ".exe.zip"}
-	case "linux":
+	case "windows/arm64":
+		want = []string{"windows_arm64", ".exe.zip"}
+	case "linux/amd64":
 		want = []string{"linux.x86_64", ".zip"}
+	case "linux/arm64":
+		want = []string{"linux.arm64", ".zip"}
+	case "darwin/amd64", "darwin/arm64":
+		want = []string{"macos.universal", ".zip"}
 	default:
-		return "", "", fmt.Errorf("no automatic install for %s", runtime.GOOS)
+		return "", "", fmt.Errorf("no automatic install for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 
 	for _, a := range rel.Assets {
@@ -242,8 +257,8 @@ func unzipExecutable(zipPath, dest string) (string, error) {
 			continue
 		}
 		name := strings.ToLower(f.Name)
-		if runtime.GOOS == "windows" && !strings.HasSuffix(name, ".exe") {
-			continue
+		if runtime.GOOS == "windows" && (!strings.HasSuffix(name, ".exe") || strings.Contains(name, "_console")) {
+			continue // the _console.exe beside the editor opens a console window
 		}
 		if runtime.GOOS == "linux" && strings.HasSuffix(name, ".exe") {
 			continue
@@ -268,4 +283,78 @@ func unzipExecutable(zipPath, dest string) (string, error) {
 		return out, nil
 	}
 	return "", fmt.Errorf("no executable found inside %s", zipPath)
+}
+
+// unzipApp unpacks the macOS build, a whole Godot.app, into dest (replacing
+// one left there before) and returns the engine binary inside it.
+func unzipApp(zipPath, dest string) (string, error) {
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+
+	root := filepath.Clean(dest) + string(os.PathSeparator)
+	exe := ""
+	for _, f := range r.File {
+		out := filepath.Join(dest, f.Name)
+		if !strings.HasPrefix(out, root) {
+			return "", fmt.Errorf("bad path %q inside %s", f.Name, zipPath)
+		}
+		top := strings.SplitN(filepath.ToSlash(f.Name), "/", 2)[0]
+		if strings.HasSuffix(top, ".app") && exe == "" {
+			os.RemoveAll(filepath.Join(dest, top)) // an older unpack
+			exe = filepath.Join(dest, top, "Contents", "MacOS", strings.TrimSuffix(top, ".app"))
+		}
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(out, 0o755); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			return "", err
+		}
+		if err := writeZipEntry(f, out); err != nil {
+			return "", err
+		}
+	}
+	if exe == "" {
+		return "", fmt.Errorf("no app found inside %s", zipPath)
+	}
+	if _, err := os.Stat(exe); err != nil {
+		return "", fmt.Errorf("no engine found inside %s: %v", zipPath, err)
+	}
+	return exe, nil
+}
+
+// writeZipEntry writes one file, or symlink, from the archive to out,
+// keeping its permissions.
+func writeZipEntry(f *zip.File, out string) error {
+	rc, err := f.Open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	if f.Mode()&os.ModeSymlink != 0 {
+		target, err := io.ReadAll(rc)
+		if err != nil {
+			return err
+		}
+		os.Remove(out)
+		return os.Symlink(string(target), out)
+	}
+	mode := f.Mode().Perm()
+	if mode == 0 {
+		mode = 0o644
+	}
+	w, err := os.OpenFile(out, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(w, rc); err != nil {
+		w.Close()
+		return err
+	}
+	return w.Close()
 }
