@@ -73,8 +73,18 @@ git push origin v0.2.0
 ```
 
 That makes a draft release with `collab-v0.2.0-windows-x64.exe`,
-`-macos-arm64.zip` and `-linux-x64.tar.gz`. Check it, then press Publish
-on GitHub. The builds are not signed by Apple or Microsoft, so the first
+`-macos-arm64.zip`, `-linux-x64.tar.gz` and `SHA256SUMS`. Check it, then
+press Publish on GitHub.
+
+Once it is published, copies of earlier releases see it when they start
+and offer to update: collab downloads the file for its system, checks it
+against `SHA256SUMS`, puts it in place of itself (same path, so shortcuts
+keep working) and restarts (see `internal/update`). Only tag builds know
+their version; anything built by hand is `dev` and never updates. collab
+can only update itself where it can write: a copy in a folder the person
+cannot write to points them to the download page instead.
+
+The builds are not signed by Apple or Microsoft, so the first
 run warns: on Windows choose More info, then Run anyway; on macOS open it
 once, then allow it under System Settings, Privacy & Security.
 
