@@ -47,6 +47,8 @@
   let overwrite = $state(false)
   let adding = $state(false)
   let frame = $state(0) // the animation preview's current frame
+  let change = $state('') // what to change, for Edit
+  let editing = $state(false)
 
   // every picture made so far, to start a character or animation from
   const allPics = $derived(
@@ -164,6 +166,23 @@
       if (/already exists/.test(message)) overwrite = false
     } finally {
       adding = false
+    }
+  }
+
+  // edit the selected piece: a new generation, the original kept
+  async function edit() {
+    if (!selected || editing || !change.trim()) return
+    editing = true
+    message = ''
+    try {
+      const it = await api().ArtEdit(selected.id, change, '')
+      change = ''
+      await refresh()
+      select(it.id)
+    } catch (e) {
+      message = errText(e)
+    } finally {
+      editing = false
     }
   }
 
@@ -285,7 +304,7 @@
           <label>Directions
             <select bind:value={directions}>
               <option value={8}>8</option>
-              <option value={4} disabled={!reference}>4 (needs a starting picture)</option>
+              <option value={4} disabled={!reference}>4{reference ? '' : ' (needs a picture)'}</option>
             </select>
           </label>
         {:else if kind === 'animate'}
@@ -320,13 +339,6 @@
       <button class="btn primary big" onclick={generate} disabled={!canGenerate}>
         {starting ? 'Starting...' : 'Generate'}
       </button>
-      <p class="note">
-        {#if enabled === false}
-          Art generation is off on the studio server.
-        {:else}
-          Paid for by the studio. Pictures take seconds; characters, animations and tilesets a few minutes.
-        {/if}
-      </p>
     </div>
   </aside>
 
@@ -347,7 +359,8 @@
         <p class="sub">
           {kindLabel(selected.kind)} · {statusText(selected)}{selected.by ? ` · ${selected.by}` : ''}
         </p>
-        {#if selected.description}<p class="desc">{selected.description}</p>{/if}
+        {#if selected.editOf}<p class="sub">Edit of {selected.editOf}</p>{/if}
+        {#if selected.description}<p class="desc">{selected.editOf ? `Change: ${selected.description}` : selected.description}</p>{/if}
 
         {#if selected.status === 'drawing'}
           <div class="drawing"><span class="spinner"></span> Drawing… you can keep working; it carries on in the background.</div>
@@ -380,6 +393,17 @@
           </div>
         {/if}
 
+        {#if (selected.status === 'ready' || selected.status === 'ingame') && selected.pics?.length}
+          <section class="add">
+            <h2>Change it</h2>
+            <textarea rows="2" bind:value={change} aria-label="What to change" placeholder="e.g. make the cape blue, give it a sword"></textarea>
+            <div class="row">
+              <button class="btn primary" onclick={edit} disabled={editing || !change.trim()}>{editing ? 'Starting...' : 'Edit'}</button>
+              <span class="sub">Makes a new version{selected.pics.length > 1 ? `, all ${selected.pics.length} pictures alike` : ''}; this one stays as it is.</span>
+            </div>
+          </section>
+        {/if}
+
         {#if selected.status === 'ready'}
           <section class="add">
             <h2>Add to the game</h2>
@@ -406,7 +430,7 @@
         {/if}
 
         <div class="row actions">
-          {#if selected.status !== 'drawing'}
+          {#if selected.status !== 'drawing' && !selected.editOf}
             <button class="btn" onclick={() => again(selected)}>Make another like this</button>
           {/if}
           {#if selected.status === 'drawing'}
@@ -451,7 +475,9 @@
 
   aside {
     min-height: 0;
+    min-width: 0;
     overflow-y: auto;
+    overflow-x: hidden;
     background: var(--sunk);
   }
 
@@ -493,19 +519,24 @@
   label input,
   label select,
   label textarea,
+  .add textarea,
   .field select {
+    /* a select is as wide as its longest option unless told otherwise */
+    width: 100%;
+    min-width: 0;
     color: var(--text);
     font-size: 14px;
     background: var(--bg);
   }
 
-  label textarea {
+  label textarea,
+  .add textarea {
     resize: vertical;
   }
 
   .grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 10px;
   }
 
@@ -518,6 +549,8 @@
   }
 
   .check input {
+    flex: none;
+    width: auto;
     height: auto;
     accent-color: var(--primary);
   }

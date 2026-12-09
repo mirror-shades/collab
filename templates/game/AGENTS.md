@@ -387,6 +387,7 @@ It saves everything under `assets/generated/<kind>/<name>/`, with an
 "$COLLAB_APP" asset character <name> "description" --size 64 [--view low-top-down] [--ref file.png [--directions 4]]
 "$COLLAB_APP" asset animate   <name> "action" --from assets/generated/characters/<name>/south.png [--frames 8]
 "$COLLAB_APP" asset tileset   <name> "lower terrain" "upper terrain" --tile 16 [--transition "..."] [--view high-top-down]
+"$COLLAB_APP" asset edit      <new name> "what to change" --from <file.png or folder>
 "$COLLAB_APP" asset unzoom    <in.png> <out.png>
 ```
 
@@ -404,6 +405,11 @@ It saves everything under `assets/generated/<kind>/<name>/`, with an
   `tileset` connecting top-down tiles between two terrains, with the
   corner layout in `asset.json`. `--view` is `side`, `low-top-down` or
   `high-top-down`.
+- `edit` changes existing art from a sentence ("make the cape blue")
+  instead of drawing it again. Give it a character's or animation's
+  folder to change every picture alike; the copy keeps the same file
+  names and the original is untouched. Prefer it when the person likes
+  something but wants it a bit different.
 - `--ref`, `--from` and `unzoom` take existing art. Art bigger than 256
   pixels a side is usually upscaled pixel art, and the launcher shrinks it
   to true size first.

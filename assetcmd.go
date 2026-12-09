@@ -70,10 +70,13 @@ type assetCmd struct {
 	stdout io.Writer
 	stderr io.Writer
 	args   []string // as typed, for asset.json
+	// edit: the server route, and the names the results keep
+	endpoint  string
+	editNames []string
 }
 
 func runAssetCommand(args []string, stdout, stderr io.Writer) int {
-	usage := `usage: collab asset status | image | character | animate | tileset | unzoom (see AGENTS.md)`
+	usage := `usage: collab asset status | image | character | animate | tileset | edit | unzoom (see AGENTS.md)`
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "collab: "+format+"\n", a...)
 		return code
@@ -122,6 +125,8 @@ func runAssetCommand(args []string, stdout, stderr io.Writer) int {
 		err = c.tileset(args[1:])
 	case "unzoom":
 		err = c.unzoom(args[1:])
+	case "edit":
+		err = c.edit(args[1:])
 	default:
 		return fail(1, "unknown command %q\n%s", args[0], usage)
 	}
@@ -322,8 +327,45 @@ func (c *assetCmd) unzoom(args []string) error {
 }
 
 // run asks for the art, waits, saves it and says where.
+// edit changes existing art from a sentence; the result is a new piece of
+// the same kind, its pictures named like the originals.
+func (c *assetCmd) edit(args []string) error {
+	const usage = `collab asset edit <new name> "what to change" --from <file.png or folder> [--seed N]`
+	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
+	from := fs.String("from", "", "the picture, or a folder of them (a character, an animation)")
+	seed := fs.Int("seed", -1, "repeatable result")
+	pos, err := parse(fs, args, 2, usage)
+	if err != nil {
+		return err
+	}
+	if *from == "" {
+		return fmt.Errorf("--from is required\nusage: %s", usage)
+	}
+	name, change := pos[0], pos[1]
+	pics, kind, err := art.LoadPictures(c.inGame(*from))
+	if err != nil {
+		return err
+	}
+	if err := c.free(kind, name); err != nil {
+		return err
+	}
+	req := art.EditBody(filepath.Base(c.game), change, pics)
+	if *seed >= 0 {
+		req["seed"] = *seed
+	}
+	c.endpoint = "edit"
+	for _, p := range pics {
+		c.editNames = append(c.editNames, p.Name)
+	}
+	return c.run(kind, name, change, req, map[string]any{"edit_of": c.gamePath(*from)})
+}
+
 func (c *assetCmd) run(kind, name, desc string, req, settings map[string]any) error {
-	res, err := c.client.Start(c.ctx, kind, req)
+	endpoint := kind
+	if c.endpoint != "" {
+		endpoint = c.endpoint
+	}
+	res, err := c.client.Start(c.ctx, endpoint, req)
 	if err != nil {
 		return err
 	}
@@ -335,6 +377,9 @@ func (c *assetCmd) run(kind, name, desc string, req, settings map[string]any) er
 	})
 	if err != nil {
 		return err
+	}
+	if c.editNames != nil {
+		art.NameEdited(res, c.editNames)
 	}
 	for k, v := range settings {
 		if v == "" || v == false {

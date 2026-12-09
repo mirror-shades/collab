@@ -1,12 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/png" // edit checks picture sizes
 	"log"
 	"net/http"
 	"sort"
@@ -68,6 +71,7 @@ func (a *Assets) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/assets/animate", a.member(a.handleAnimate))
 	mux.HandleFunc("POST /api/assets/tileset", a.member(a.handleTileset))
 	mux.HandleFunc("POST /api/assets/unzoom", a.member(a.handleUnzoom))
+	mux.HandleFunc("POST /api/assets/edit", a.member(a.handleEdit))
 	mux.HandleFunc("GET /api/assets/jobs/{id}", a.member(a.handleJob))
 	mux.HandleFunc("DELETE /api/assets/jobs/{id}", a.member(a.handleCancel))
 }
@@ -297,6 +301,81 @@ func (a *Assets) handleTileset(w http.ResponseWriter, r *http.Request, member st
 	}
 	st, err := a.PL.CreateTileset(r.Context(), pr)
 	a.started(w, member, "tileset", req.common, st, err)
+}
+
+// handleEdit applies one text change to existing pictures, all the same
+// size: up to 16 at once from 32 px (Pixel Lab's edit-images-v2), or a
+// single smaller one (edit-image-pixen).
+func (a *Assets) handleEdit(w http.ResponseWriter, r *http.Request, member string) {
+	var req struct {
+		common
+		Images       [][]byte `json:"images"` // PNGs
+		NoBackground *bool    `json:"no_background"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if msg := req.check(true); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if len(req.Description) > 500 {
+		writeError(w, http.StatusBadRequest, "say what to change in at most 500 characters")
+		return
+	}
+	if len(req.Images) == 0 {
+		writeError(w, http.StatusBadRequest, "images are required")
+		return
+	}
+	width, height := 0, 0
+	for i, b := range req.Images {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("picture %d is not a PNG", i+1))
+			return
+		}
+		if i == 0 {
+			width, height = cfg.Width, cfg.Height
+		} else if cfg.Width != width || cfg.Height != height {
+			writeError(w, http.StatusBadRequest, "the pictures must all be the same size")
+			return
+		}
+	}
+	side := max(width, height)
+	if side > 512 {
+		writeError(w, http.StatusBadRequest, "pictures can be at most 512 pixels a side")
+		return
+	}
+
+	if width < 32 || height < 32 {
+		if len(req.Images) > 1 {
+			writeError(w, http.StatusBadRequest, "pictures under 32 pixels can only be edited one at a time")
+			return
+		}
+		if width%4 != 0 || height%4 != 0 || width < 16 || height < 16 {
+			writeError(w, http.StatusBadRequest, "a picture under 32 pixels must be at least 16 and a multiple of 4 on each side")
+			return
+		}
+		st, err := a.PL.EditPixen(r.Context(), pixellab.EditPixenRequest{
+			Image: *pixellab.PNG(req.Images[0]), Description: req.Description,
+			NoBackground: req.NoBackground, Seed: req.Seed,
+		})
+		a.started(w, member, "edit", req.common, st, err)
+		return
+	}
+	if n := pixellab.MaxEditImages(side); len(req.Images) > n {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("at %d pixels Pixel Lab edits at most %d pictures at once", side, n))
+		return
+	}
+	er := pixellab.EditImagesRequest{
+		ImageSize: pixellab.Size{Width: width, Height: height}, Description: req.Description,
+		NoBackground: req.NoBackground, Seed: req.Seed,
+	}
+	for _, b := range req.Images {
+		er.EditImages = append(er.EditImages, pixellab.EditImage{Image: *pixellab.PNG(b), Width: width, Height: height})
+	}
+	st, err := a.PL.EditImages(r.Context(), er)
+	a.started(w, member, "edit", req.common, st, err)
 }
 
 func (a *Assets) handleUnzoom(w http.ResponseWriter, r *http.Request, member string) {

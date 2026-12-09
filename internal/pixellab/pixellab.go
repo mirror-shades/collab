@@ -142,6 +142,48 @@ type UnzoomRequest struct {
 	Quantize int   `json:"quantize,omitempty"`
 }
 
+// EditImage is one picture to edit, with its size.
+type EditImage struct {
+	Image  Image `json:"image"`
+	Width  int   `json:"width"`
+	Height int   `json:"height"`
+}
+
+// EditImagesRequest is POST /edit-images-v2: one text change applied to
+// up to 16 pictures in one go, so a character's views or an animation's
+// frames stay alike. Sides from 32 px.
+type EditImagesRequest struct {
+	Method       string      `json:"method"` // edit_with_text
+	EditImages   []EditImage `json:"edit_images"`
+	ImageSize    Size        `json:"image_size"`
+	Description  string      `json:"description"`
+	NoBackground *bool       `json:"no_background,omitempty"`
+	Seed         *int        `json:"seed,omitempty"`
+}
+
+// EditPixenRequest is POST /edit-image-pixen: one small picture (sides
+// a multiple of 4, at most 256), 1 generation.
+type EditPixenRequest struct {
+	Image        Image  `json:"image"`
+	Description  string `json:"description"`
+	NoBackground *bool  `json:"no_background,omitempty"`
+	Seed         *int   `json:"seed,omitempty"`
+}
+
+// MaxEditImages is how many pictures one edit-images-v2 job takes at a
+// given size (the larger side).
+func MaxEditImages(side int) int {
+	switch {
+	case side <= 64:
+		return 16
+	case side <= 80:
+		return 9
+	case side <= 128:
+		return 4
+	}
+	return 1
+}
+
 // Started is the answer of every endpoint that runs as a background job.
 type Started struct {
 	JobID       string `json:"background_job_id"`
@@ -206,6 +248,21 @@ func (c *Client) Animate(ctx context.Context, req AnimateRequest) (*Started, err
 func (c *Client) CreateTileset(ctx context.Context, req TilesetRequest) (*Started, error) {
 	var out Started
 	return &out, c.do(ctx, http.MethodPost, "/create-tileset", req, &out)
+}
+
+// EditImages starts a text edit of up to 16 pictures.
+func (c *Client) EditImages(ctx context.Context, req EditImagesRequest) (*Started, error) {
+	if req.Method == "" {
+		req.Method = "edit_with_text"
+	}
+	var out Started
+	return &out, c.do(ctx, http.MethodPost, "/edit-images-v2", req, &out)
+}
+
+// EditPixen starts a text edit of one small picture.
+func (c *Client) EditPixen(ctx context.Context, req EditPixenRequest) (*Started, error) {
+	var out Started
+	return &out, c.do(ctx, http.MethodPost, "/edit-image-pixen", req, &out)
 }
 
 // Unzoom shrinks upscaled pixel art back to one pixel per pixel.

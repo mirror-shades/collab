@@ -81,6 +81,10 @@ type ArtItem struct {
 	By          string         `json:"by,omitempty"`
 	Pics        []ArtPic       `json:"pics,omitempty"`
 	Where       string         `json:"where,omitempty"` // ingame: its folder in the game
+	// an edit: the piece it changed (Description is the change) and the
+	// names its pictures keep
+	EditOf string   `json:"editOf,omitempty"`
+	Names  []string `json:"names,omitempty"`
 }
 
 const artChanged = "art:changed" // the event the tab listens for
@@ -334,8 +338,12 @@ func (a *App) artRun(game string, c *art.Client, item ArtItem, body map[string]a
 
 		res := &art.Result{Job: item.Job, Status: "processing"}
 		if body != nil {
+			endpoint := item.Kind
+			if item.EditOf != "" {
+				endpoint = "edit"
+			}
 			var err error
-			if res, err = c.Start(ctx, item.Kind, body); err != nil {
+			if res, err = c.Start(ctx, endpoint, body); err != nil {
 				fail(err)
 				return
 			}
@@ -349,6 +357,9 @@ func (a *App) artRun(game string, c *art.Client, item ArtItem, body map[string]a
 		if err != nil {
 			fail(err)
 			return
+		}
+		if item.EditOf != "" {
+			art.NameEdited(res, item.Names)
 		}
 		rec := art.Record{
 			Kind: item.Kind, Name: item.Name, Description: item.Description, Settings: item.Settings,
@@ -364,6 +375,81 @@ func (a *App) artRun(game string, c *art.Client, item ArtItem, body map[string]a
 		item.Status, item.Error = "ready", ""
 		save()
 	}()
+}
+
+// ArtEdit changes a piece of art from a sentence ("make the cape blue")
+// and returns the new generation, which is drawn in the background like
+// any other. The original stays as it was. id is a generation or a piece
+// already in the game; name is the result's, or empty for "<name>-edit".
+func (a *App) ArtEdit(id, change, name string) (ArtItem, error) {
+	game, err := a.artGame()
+	if err != nil {
+		return ArtItem{}, err
+	}
+	change = strings.TrimSpace(change)
+	if change == "" {
+		return ArtItem{}, fmt.Errorf("say what to change")
+	}
+	items, err := a.ArtList()
+	if err != nil {
+		return ArtItem{}, err
+	}
+	var src *ArtItem
+	for i := range items {
+		if items[i].ID == id {
+			src = &items[i]
+		}
+	}
+	if src == nil || len(src.Pics) == 0 {
+		return ArtItem{}, fmt.Errorf("that art is gone, or has no pictures yet")
+	}
+	var pics []art.Picture
+	for _, p := range src.Pics {
+		path := p.Path
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(game, filepath.FromSlash(path))
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return ArtItem{}, err
+		}
+		pics = append(pics, art.Picture{Name: strings.TrimSuffix(p.Name, filepath.Ext(p.Name)), PNG: b})
+	}
+
+	name = strings.TrimSpace(strings.ToLower(name))
+	if name == "" {
+		base := src.Name
+		if len(base) > 55 {
+			base = strings.TrimRight(base[:55], "-_")
+		}
+		name = base + "-edit"
+	}
+	if err := art.CheckName(name); err != nil {
+		return ArtItem{}, err
+	}
+	c, err := a.artClient()
+	if err != nil {
+		return ArtItem{}, err
+	}
+	settings := map[string]any{"edit_of": src.Name}
+	for k, v := range src.Settings {
+		if k != "edit_of" {
+			settings[k] = v
+		}
+	}
+	item := ArtItem{
+		ID: newArtID(), Kind: src.Kind, Name: name, Description: change, Settings: settings,
+		Status: "drawing", Started: time.Now().UTC().Truncate(time.Second),
+		By: personName(a.snapshot()), EditOf: src.Name,
+	}
+	for _, p := range pics {
+		item.Names = append(item.Names, p.Name)
+	}
+	if err := writeArtItem(game, item); err != nil {
+		return ArtItem{}, err
+	}
+	a.artRun(game, c, item, art.EditBody(filepath.Base(game), change, pics))
+	return item, nil
 }
 
 func writeArtItem(game string, item ArtItem) error {

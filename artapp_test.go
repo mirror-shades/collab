@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -194,5 +195,43 @@ func TestArtListIsNeverNull(t *testing.T) {
 	b, _ := json.Marshal(items)
 	if string(b) != "[]" {
 		t.Fatalf("empty list is %s; the window needs []", b)
+	}
+}
+
+// Editing a character sends all its views in one request and keeps their
+// names; the original stays.
+func TestArtTabEditKeepsNames(t *testing.T) {
+	edited := base64.StdEncoding.EncodeToString(pngOf(t, 64, 64))
+	f := &fakeArtServer{polls: 1, results: map[string]string{
+		"character": `{"job":"job-character","status":"completed","images":[{"name":"north","png":"` + edited + `"},{"name":"south","png":"` + edited + `"}]}`,
+		"edit":      `{"job":"job-edit","status":"completed","images":[{"name":"images-00","png":"` + edited + `"},{"name":"images-01","png":"` + edited + `"}],"data":{"images":[{"image":"images-00"}]}}`,
+	}}
+	a, _ := artApp(t, f)
+	orig, err := a.ArtGenerate(ArtRequest{Kind: "character", Name: "hero", Description: "a hero"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitArt(t, a, orig.ID)
+
+	if _, err := a.ArtEdit(orig.ID, "  ", ""); err == nil {
+		t.Fatal("an empty change was sent")
+	}
+	item, err := a.ArtEdit(orig.ID, "make the cape blue", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Kind != "character" || item.Name != "hero-edit" || item.EditOf != "hero" {
+		t.Fatalf("item = %+v", item)
+	}
+	done := waitArt(t, a, item.ID)
+	if done.Status != "ready" || len(done.Pics) != 2 || done.Pics[0].Name != "south.png" || done.Pics[1].Name != "north.png" {
+		t.Fatalf("done = %+v", done)
+	}
+	body := f.bodies[len(f.bodies)-1]
+	if f.requests[len(f.requests)-1] != "edit" || body["description"] != "make the cape blue" || len(body["images"].([]any)) != 2 {
+		t.Fatalf("request %s %v", f.requests, body)
+	}
+	if again := waitArt(t, a, orig.ID); again.Status != "ready" || again.Name != "hero" {
+		t.Fatalf("original = %+v", again)
 	}
 }

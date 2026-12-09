@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -30,6 +33,7 @@ type fakePixelLab struct {
 	status map[string]string // job id -> status
 	calls  []string
 	out402 bool
+	edits  []map[string]any // edit requests, with the path under "_path"
 }
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -66,6 +70,18 @@ func (f *fakePixelLab) handler(base func() string) http.Handler {
 		f.mu.Unlock()
 		reply(w, 200, `{"background_job_id":"job-a","status":"processing","usage":{"type":"usd","usd":0.02}}`)
 	})
+	edit := func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		json.NewDecoder(r.Body).Decode(&req)
+		req["_path"] = r.URL.Path
+		f.mu.Lock()
+		f.edits = append(f.edits, req)
+		f.status["job-e"] = "processing"
+		f.mu.Unlock()
+		reply(w, 202, `{"background_job_id":"job-e","status":"processing","usage":{"type":"usd","usd":0.02}}`)
+	}
+	mux.HandleFunc("POST /edit-images-v2", edit)
+	mux.HandleFunc("POST /edit-image-pixen", edit)
 	mux.HandleFunc("GET /background-jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		f.mu.Lock()
@@ -323,5 +339,61 @@ func TestSumSpend(t *testing.T) {
 	if len(got) != 2 || got[0].Key != "sam" || got[0].USD != 1.25 || got[0].Count != 3 || got[0].Generations != 2 ||
 		got[1].Key != "ana" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func testPNG(t *testing.T, w, h int) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, w, h))); err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func TestEditPicksTheEndpointBySize(t *testing.T) {
+	rig := newAssetRig(t)
+	big, small := testPNG(t, 64, 64), testPNG(t, 16, 16)
+	post := func(images ...string) (int, string) {
+		code, _, body := rig.do(t, http.MethodPost, "/api/assets/edit", "tok-sam",
+			`{"description":"make the cape blue","no_background":true,"images":["`+strings.Join(images, `","`)+`"]}`)
+		return code, body
+	}
+
+	if code, body := post(big, big); code != http.StatusAccepted {
+		t.Fatalf("two at 64: %d %s", code, body)
+	}
+	if code, body := post(small); code != http.StatusAccepted {
+		t.Fatalf("one at 16: %d %s", code, body)
+	}
+	for name, imgs := range map[string][]string{
+		"mixed sizes":   {big, small},
+		"several small": {small, small},
+		"not a PNG":     {base64.StdEncoding.EncodeToString([]byte("nope"))},
+	} {
+		if code, body := post(imgs...); code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+	}
+
+	if len(rig.pl.edits) != 2 {
+		t.Fatalf("%d edits reached Pixel Lab", len(rig.pl.edits))
+	}
+	v2, pixen := rig.pl.edits[0], rig.pl.edits[1]
+	if v2["_path"] != "/edit-images-v2" || v2["method"] != "edit_with_text" || len(v2["edit_images"].([]any)) != 2 ||
+		v2["image_size"].(map[string]any)["width"] != float64(64) || v2["no_background"] != true {
+		t.Errorf("edit-images-v2 request: %v", v2)
+	}
+	if pixen["_path"] != "/edit-image-pixen" || pixen["description"] != "make the cape blue" || pixen["image"] == nil {
+		t.Errorf("edit-image-pixen request: %v", pixen)
+	}
+
+	rig.pl.set("job-e", "completed")
+	_, res, body := rig.do(t, http.MethodGet, "/api/assets/jobs/job-e", "tok-sam", "")
+	if res.Status != "completed" || len(res.Images) != 2 {
+		t.Fatalf("job: %s", body)
+	}
+	if got := rig.spend(t); len(got) == 0 || got[len(got)-1].Kind != "edit" {
+		t.Errorf("ledger: %+v", got)
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -299,5 +300,34 @@ func TestAssetAgainstRealServer(t *testing.T) {
 	entries, _, _ := server.ReadLedger(filepath.Join(dir, "spend.jsonl"))
 	if len(entries) != 1 || entries[0].Member != "sam" || entries[0].Game != filepath.Base(game) {
 		t.Fatalf("ledger = %+v", entries)
+	}
+}
+
+func TestAssetEditFolder(t *testing.T) {
+	edited := base64.StdEncoding.EncodeToString(pngOf(t, 32, 32))
+	f := &fakeArtServer{polls: 1, results: map[string]string{
+		"edit": `{"job":"job-edit","status":"completed","images":[{"name":"images-00","png":"` + edited + `"},{"name":"images-01","png":"` + edited + `"}]}`,
+	}}
+	game, run := setupAssetCmd(t, f)
+	src := filepath.Join(game, "assets", "generated", "animations", "walk")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "frame-00.png"), pngOf(t, 32, 32), 0o644)
+	os.WriteFile(filepath.Join(src, "frame-01.png"), pngOf(t, 32, 32), 0o644)
+	os.WriteFile(filepath.Join(src, "asset.json"), []byte(`{"kind":"animate","name":"walk"}`), 0o644)
+
+	if code, _, errOut := run("edit", "walk-red", "make it red"); code != 1 || !strings.Contains(errOut, "--from") {
+		t.Fatalf("no --from: %d %s", code, errOut)
+	}
+	code, out, errOut := run("edit", "walk-red", "make it red", "--from", "assets/generated/animations/walk")
+	if code != 0 {
+		t.Fatalf("%d %s %s", code, out, errOut)
+	}
+	for _, n := range []string{"frame-00.png", "frame-01.png", "asset.json"} {
+		if _, err := os.Stat(filepath.Join(game, "assets", "generated", "animations", "walk-red", n)); err != nil {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+	if body := f.bodies[0]; f.requests[0] != "edit" || body["no_background"] != true || len(body["images"].([]any)) != 2 {
+		t.Fatalf("request %v %v", f.requests, body)
 	}
 }
