@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,10 +24,50 @@ func TestFolderName(t *testing.T) {
 	}
 }
 
+// fakeStudio is a forge with one org, "studio", whose repositories are
+// bare git repos in a temp folder, so clone and push really work.
+func fakeStudio(t *testing.T) (forgeURL, bareDir string) {
+	t.Helper()
+	bareDir = t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orgs/studio/repos":
+			var body struct {
+				Name string `json:"name"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			bare := filepath.Join(bareDir, body.Name+".git")
+			if err := game.GitRun("", "init", "-q", "--bare", "-b", "main", bare); err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]string{"name": body.Name, "clone_url": bare})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/orgs/studio/repos":
+			w.Write([]byte(`[]`))
+		default:
+			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, bareDir
+}
+
+func TestNewGameNeedsTheStudio(t *testing.T) {
+	t.Setenv("COLLAB_CONFIG_DIR", t.TempDir())
+	if err := (&config.Config{DevDir: t.TempDir()}).Save(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&App{}).NewGame("Space Race"); err == nil {
+		t.Fatal("a game without joining the studio server should be refused")
+	}
+}
+
 func TestNewGame(t *testing.T) {
-	cfgDir, dev := t.TempDir(), t.TempDir()
-	t.Setenv("COLLAB_CONFIG_DIR", cfgDir)
-	if err := (&config.Config{DevDir: dev}).Save(); err != nil {
+	forgeURL, bareDir := fakeStudio(t)
+	dev := t.TempDir()
+	t.Setenv("COLLAB_CONFIG_DIR", t.TempDir())
+	cfg := &config.Config{Name: "Sam", ForgeUser: "sam", DevDir: dev, ForgeURL: forgeURL, Token: "tok", Org: "studio"}
+	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -33,19 +76,17 @@ func TestNewGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Dir != filepath.Join(dev, "space_race") {
-		t.Fatalf("dir = %s", p.Dir)
+	if p.Dir != filepath.Join(dev, "space_race") || p.CloneURL == "" {
+		t.Fatalf("project = %+v", p)
 	}
 	for _, f := range []string{"AGENTS.md", ".gitignore"} {
 		if _, err := os.Stat(filepath.Join(p.Dir, f)); err != nil {
 			t.Errorf("missing %s", f)
 		}
 	}
-	if !game.IsRepo(p.Dir) {
-		t.Error("not a git repo")
-	}
-	if s := app.SubmitState(); s.Can || s.Reason == "" {
-		t.Errorf("a local game should not be submittable: %+v", s)
+	// the starter files reached the server
+	if out, err := game.GitOut(filepath.Join(bareDir, "space_race.git"), "log", "--oneline", "--all"); err != nil || out == "" {
+		t.Fatalf("nothing pushed: %q %v", out, err)
 	}
 	if _, err := app.NewGame("Space Race"); err == nil {
 		t.Error("second NewGame into a non-empty folder should fail")

@@ -1,8 +1,12 @@
 <script>
   import { onMount } from 'svelte'
   import { api, errText, ago } from './api.js'
+  import Avatar from './Avatar.svelte'
 
   let { onBack, onSetup } = $props()
+
+  // who claimed a task, for showing: several accounts can share a name
+  const claimer = (t) => t.claimed_name || t.claimed_by
 
   let status = $state(null)
   let tasks = $state([])
@@ -57,7 +61,7 @@
       if (who === 'mine' && (t.claimed_by || '').toLowerCase() !== me) return false
       if (who === 'free' && t.claimed_by) return false
       if (!q) return true
-      const text = [t.title, t.notes, t.claimed_by, ...(t.comments ?? []).map((c) => `${c.by} ${c.text}`)]
+      const text = [t.title, t.notes, t.claimed_by, t.claimed_name, ...(t.comments ?? []).map((c) => `${c.by} ${c.name ?? ''} ${c.text}`)]
       return text.join('\n').toLowerCase().includes(q)
     })
   })
@@ -254,9 +258,12 @@
           <span class="title">{t.title}</span>
           {#if t.notes}<span class="notes">{t.notes}</span>{/if}
           {#if isDone(t)}
-            <span class="who">done{t.claimed_by ? ` by ${t.claimed_by}` : ''}</span>
+            <span class="who">
+              {#if t.claimed_by}<Avatar src={t.claimed_avatar} name={claimer(t)} size={16} />{/if}
+              done{t.claimed_by ? ` by ${claimer(t)}` : ''}
+            </span>
           {:else if t.claimed_by}
-            <span class="who">{t.claimed_by} is on it</span>
+            <span class="who"><Avatar src={t.claimed_avatar} name={claimer(t)} size={16} /> {claimer(t)} is on it</span>
           {/if}
         </button>
       {:else}
@@ -293,7 +300,7 @@
         {:else if sync.state === 'offline'}
           Can't reach the server (last checked {ago(sync.checked, now)})
         {:else}
-          Only on this computer
+          Not on the studio server
         {/if}
         {#if sync?.dirty} · you have unsaved work{/if}
       </p>
@@ -317,9 +324,12 @@
         {:else if selected}
           <h2>{selected.title}</h2>
           {#if isDone(selected)}
-            <p class="dim">Done{selected.claimed_by ? ` by ${selected.claimed_by}` : ''}</p>
+            <p class="dim who">
+              {#if selected.claimed_by}<Avatar src={selected.claimed_avatar} name={claimer(selected)} size={20} />{/if}
+              Done{selected.claimed_by ? ` by ${claimer(selected)}` : ''}
+            </p>
           {:else if selected.claimed_by}
-            <p class="dim">{selected.claimed_by} is on it</p>
+            <p class="dim who"><Avatar src={selected.claimed_avatar} name={claimer(selected)} size={20} /> {claimer(selected)} is on it</p>
           {/if}
           {#each lines(selected.notes) as l}
             <p class="line">{l}</p>
@@ -329,7 +339,10 @@
 
           <div class="comments">
             {#each selected.comments ?? [] as c}
-              <p class="comment">{#if c.by}<b>{c.by}:</b>{' '}{/if}{c.text}</p>
+              <div class="comment">
+                {#if c.by}<Avatar src={c.avatar} name={c.name || c.by} size={24} />{/if}
+                <p>{#if c.by}<b>{c.name || c.by}:</b>{' '}{/if}{c.text}</p>
+              </div>
             {/each}
             <div class="reply">
               <input
@@ -579,8 +592,17 @@
   }
 
   .card .who {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     color: var(--dim);
     font-size: 12px;
+  }
+
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .card.new .row {
@@ -712,9 +734,16 @@
   }
 
   .comment {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
     margin: 0 0 18px;
     font-size: 14px;
     line-height: 1.5;
+  }
+
+  .comment p {
+    margin: 0;
   }
 
   .reply {

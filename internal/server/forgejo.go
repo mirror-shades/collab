@@ -158,6 +158,20 @@ func (f *Forgejo) CreateUser(ctx context.Context, username, displayName string) 
 	return nil
 }
 
+// SetAvatar uploads the account's picture, signing in as the user with the
+// password CreateUser made (so it must come before CreateToken).
+func (f *Forgejo) SetAvatar(ctx context.Context, username string, png []byte) error {
+	f.mu.Lock()
+	pw := f.passwords[username]
+	f.mu.Unlock()
+	if pw == "" {
+		return fmt.Errorf("no password for %s", username)
+	}
+	return f.requestBasic(ctx, http.MethodPost, "/api/v1/user/avatar", username, pw, map[string]string{
+		"image": base64.StdEncoding.EncodeToString(png),
+	}, nil)
+}
+
 // tokenScopes are what the app needs: repositories and issues for the
 // games, organization to list and create them, user to know who "me" is
 // on the board.

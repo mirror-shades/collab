@@ -2,6 +2,7 @@ package game
 
 import (
 	"fmt"
+	"os"
 
 	"collab/internal/config"
 )
@@ -31,12 +32,15 @@ func HarnessCommand(cfg *config.Config) (string, error) {
 }
 
 // HarnessEnv is what AGENTS.md promises the assistant: the person's name,
-// the task id, and where Godot is (it is usually not on PATH).
+// the task id, where Godot is (it is usually not on PATH), and this app
+// (for `collab task show|comment`).
 func HarnessEnv(cfg *config.Config, user, taskID string) []string {
 	godot, _ := FindGodot(cfg)
+	self, _ := os.Executable() // `collab task ...` for the task discussion
 	return []string{
 		"COLLAB_TASK=" + taskID,
 		"COLLAB_USER=" + user,
 		"COLLAB_GODOT=" + godot,
+		"COLLAB_APP=" + self,
 	}
 }

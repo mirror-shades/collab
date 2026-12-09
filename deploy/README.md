@@ -101,9 +101,11 @@ collab-invite
 user with the service's settings, so the invite lands where the server
 looks for it. Run it once per person.
 
-Send the printed link to a friend along with `collab.exe`. They paste it
-into the invite field in Setup (or "Join your group's server" under
-Projects), and every game on the server shows up.
+Send the printed invite code to the new studio member along with
+`collab.exe`. The app asks for it the first time it opens, and every game
+on the server shows up. (Pasting the printed link works too.) The app
+redeems codes on the server named by `StudioServer` in `app.go`; build with
+`COLLAB_SERVER=https://...` for a different one.
 
 ## Updating
 

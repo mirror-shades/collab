@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"collab/internal/config"
+	"collab/internal/game"
 )
 
 func TestStatusAndTasks(t *testing.T) {
@@ -57,30 +58,45 @@ func TestProjectsAndComments(t *testing.T) {
 	t.Setenv("COLLAB_CONFIG_DIR", cfgDir)
 
 	app := &App{}
+	if s := app.GetSetup(); s.Joined || s.Configured {
+		t.Fatalf("a fresh app should ask for an invite first: %+v", s)
+	}
+
+	// joined: the studio server is unreachable here, which Projects reports
+	const forge = "http://127.0.0.1:1"
+	if err := (&config.Config{ForgeURL: forge, Token: "tok", Org: "studio", ForgeUser: "sam"}).Save(); err != nil {
+		t.Fatal(err)
+	}
+	app = &App{}
 	if err := app.SaveSetup("claude", "", dev); err != nil {
 		t.Fatal(err)
 	}
-	if s := app.GetSetup(); !s.Configured || s.HarnessCmd != "claude" {
+	if s := app.GetSetup(); !s.Joined || !s.Configured || s.HarnessCmd != "claude" || s.User != "sam" {
 		t.Fatalf("setup = %+v", s)
 	}
 	if err := app.SaveSetup("custom", "", dev); err == nil {
 		t.Fatal("custom without a command should fail")
 	}
 
-	// a Godot project with a name, a bare git folder, and a plain folder
+	// a downloaded studio game, a repo from somewhere else, and a plain folder
 	godot := filepath.Join(dev, "our_game")
 	os.MkdirAll(godot, 0o755)
 	os.WriteFile(filepath.Join(godot, "project.godot"), []byte("[application]\nconfig/name=\"Our Game\"\n"), 0o644)
-	pong := filepath.Join(dev, "pong-2")
-	os.MkdirAll(filepath.Join(pong, ".git"), 0o755)
+	game.GitRun(godot, "init", "-q")
+	game.GitRun(godot, "remote", "add", "origin", forge+"/studio/our_game.git")
+	other := filepath.Join(dev, "pong-2")
+	os.MkdirAll(other, 0o755)
+	game.GitRun(other, "init", "-q")
+	game.GitRun(other, "remote", "add", "origin", "https://elsewhere.test/me/pong.git")
 	os.MkdirAll(filepath.Join(dev, "notes"), 0o755)
 
 	lib, err := app.Projects()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if list := lib.Games; len(list) != 2 || list[0].Name != "Our Game" || list[1].Name != "Pong 2" {
-		t.Fatalf("projects = %+v", lib.Games)
+	// only the studio game, and a note that the server could not be reached
+	if list := lib.Games; len(list) != 1 || list[0].Name != "Our Game" || lib.Problem == "" {
+		t.Fatalf("projects = %+v", lib)
 	}
 
 	if err := app.OpenProject(godot); err != nil {
@@ -88,6 +104,15 @@ func TestProjectsAndComments(t *testing.T) {
 	}
 	if st := app.Status(); st.Game != "Our Game" || st.Assistant != "Claude Code" {
 		t.Fatalf("status = %+v", st)
+	}
+
+	// tasks of a studio game live on the server; a folder with no remote
+	// keeps them on this computer, which this test can check offline
+	offline := filepath.Join(dev, "offline")
+	os.MkdirAll(offline, 0o755)
+	os.WriteFile(filepath.Join(offline, "project.godot"), []byte("[application]\n"), 0o644)
+	if err := app.OpenProject(offline); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := app.AddTask("Bug: double jump"); err != nil {

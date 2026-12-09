@@ -2,6 +2,7 @@ package game
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,24 +12,94 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"collab/internal/config"
 )
 
-// FindGodot returns the engine binary: the configured one, or one on PATH.
+// GodotVersion is the engine every game made with collab uses. Everyone on a
+// team must run the same version, or opening the project upgrades and resaves
+// files and the team gets noisy diffs and conflicts. Change it deliberately,
+// together with templates/game/AGENTS.md.
+const GodotVersion = "4.7.2"
+
+// godotTag is the GitHub release the installer downloads.
+const godotTag = GodotVersion + "-stable"
+
+// FindGodot returns the engine binary at GodotVersion: the configured one, or
+// one on PATH. A different version counts as not found, so PLAY installs the
+// pinned one.
 func FindGodot(cfg *config.Config) (string, error) {
+	var candidates []string
 	if cfg.GodotPath != "" {
-		if _, err := os.Stat(cfg.GodotPath); err == nil {
-			return cfg.GodotPath, nil
-		}
+		candidates = append(candidates, cfg.GodotPath)
 	}
 	for _, name := range []string{"godot", "godot4", "Godot"} {
 		if p, err := exec.LookPath(name); err == nil {
+			candidates = append(candidates, p)
+		}
+	}
+	found := false
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err != nil {
+			continue
+		}
+		found = true
+		if IsPinnedGodot(p) {
 			return p, nil
 		}
 	}
+	if found {
+		return "", fmt.Errorf("godot %s not found (only other versions)", GodotVersion)
+	}
 	return "", fmt.Errorf("godot not found")
+}
+
+var (
+	versionMu    sync.Mutex
+	versionCache = map[string]bool{} // path|mtime -> is pinned version
+)
+
+// IsPinnedGodot reports whether the binary at path is GodotVersion. Official
+// builds carry the version in their file name; anything else is asked with
+// --version, and the answer is cached until the file changes.
+func IsPinnedGodot(path string) bool {
+	if strings.Contains(strings.ToLower(filepath.Base(path)), "v"+godotTag) {
+		return true
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	key := path + "|" + info.ModTime().String()
+	versionMu.Lock()
+	ok, cached := versionCache[key]
+	versionMu.Unlock()
+	if cached {
+		return ok
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := Quiet(exec.CommandContext(ctx, path, "--version")).Output()
+	ok = err == nil && versionMatches(string(out))
+
+	versionMu.Lock()
+	versionCache[key] = ok
+	versionMu.Unlock()
+	return ok
+}
+
+// versionMatches reads `godot --version` output, e.g.
+// "4.7.2.stable.official.abc1234". Only stable builds count.
+func versionMatches(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), GodotVersion+".stable") {
+			return true
+		}
+	}
+	return false
 }
 
 // PlayDetached starts the game in its own window.
@@ -44,13 +115,14 @@ type release struct {
 	} `json:"assets"`
 }
 
-// InstallGodot downloads the latest stable engine into the config directory.
+// InstallGodot downloads the pinned engine (GodotVersion) into the config
+// directory.
 func InstallGodot(cfg *config.Config) (string, error) {
 	if runtime.GOOS == "darwin" {
-		return "", fmt.Errorf("automatic install is not supported on macOS yet; set godot_path manually")
+		return "", fmt.Errorf("automatic install is not supported on macOS yet; install Godot %s and set godot_path manually", GodotVersion)
 	}
 
-	rel, err := latestRelease()
+	rel, err := pinnedRelease()
 	if err != nil {
 		return "", err
 	}
@@ -84,8 +156,8 @@ func InstallGodot(cfg *config.Config) (string, error) {
 	return exe, nil
 }
 
-func latestRelease() (*release, error) {
-	req, err := http.NewRequest(http.MethodGet, "https://api.github.com/repos/godotengine/godot/releases/latest", nil)
+func pinnedRelease() (*release, error) {
+	req, err := http.NewRequest(http.MethodGet, "https://api.github.com/repos/godotengine/godot/releases/tags/"+godotTag, nil)
 	if err != nil {
 		return nil, err
 	}

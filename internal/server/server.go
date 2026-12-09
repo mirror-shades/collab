@@ -7,18 +7,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"collab/internal/avatar"
 )
 
 // ErrInvalidInvite means the code is unknown, used, or expired.
 var ErrInvalidInvite = errors.New("invalid invite")
 
-// ErrNameTaken means the forge already has a user with that name.
+// ErrNameTaken means the forge already has a user with that username; the
+// join then tries the next one (sam-2).
 var ErrNameTaken = errors.New("name already taken")
 
 // ErrBadToken means a token is not valid, or does not belong to the user.
@@ -30,6 +34,9 @@ type Forge interface {
 	CreateToken(ctx context.Context, username string) (string, error)
 	// AddMember puts the user in the team that can work on every game.
 	AddMember(ctx context.Context, username string) error
+	// SetAvatar sets the account's picture (a PNG); call it before
+	// CreateToken, while the server can still sign in as them.
+	SetAvatar(ctx context.Context, username string, png []byte) error
 	// RefreshToken checks that token belongs to username and swaps it for
 	// one with the scopes the app needs now.
 	RefreshToken(ctx context.Context, username, token string) (string, error)
@@ -96,16 +103,15 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username := slug(req.Name)
 	ctx := r.Context()
 
-	if err := s.Forge.CreateUser(ctx, username, req.Name); err != nil {
+	// Every join is a new account. Names don't have to be unique: someone
+	// who lost their account joins again as "Logan" and becomes logan-2,
+	// still shown as Logan.
+	username, err := s.createUser(ctx, req.Name)
+	if err != nil {
 		s.Invites.Release(req.Invite)
-		log.Printf("join: create user %q: %v", username, err)
-		if errors.Is(err, ErrNameTaken) {
-			writeError(w, http.StatusConflict, "name already taken")
-			return
-		}
+		log.Printf("join: create user for %q: %v", req.Name, err)
 		writeError(w, http.StatusInternalServerError, "could not create the account")
 		return
 	}
@@ -115,6 +121,14 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		log.Printf("join: add %q to the team: %v", username, err)
 		writeError(w, http.StatusInternalServerError, "could not add you to the team")
 		return
+	}
+
+	// a picture of their own, like a fresh GitHub account; not worth failing
+	// the join over
+	if png, err := avatar.New(); err != nil {
+		log.Printf("join: avatar for %q: %v", username, err)
+	} else if err := s.Forge.SetAvatar(ctx, username, png); err != nil {
+		log.Printf("join: set avatar of %q: %v", username, err)
 	}
 
 	token, err := s.Forge.CreateToken(ctx, username)
@@ -131,6 +145,32 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		"forge_url": s.Config.ForgeURL,
 		"org":       s.Config.Org,
 	})
+}
+
+// maxSameName is how many accounts may share one name (logan ... logan-50).
+const maxSameName = 50
+
+// createUser makes an account shown as name, under the first free
+// username: logan, then logan-2, logan-3 and so on.
+func (s *Server) createUser(ctx context.Context, name string) (string, error) {
+	base := slug(name)
+	if len(base) > 26 {
+		base = strings.Trim(base[:26], "-") // room for "-50"
+	}
+	for i := 1; i <= maxSameName; i++ {
+		username := base
+		if i > 1 {
+			username = fmt.Sprintf("%s-%d", base, i)
+		}
+		err := s.Forge.CreateUser(ctx, username, name)
+		if err == nil {
+			return username, nil
+		}
+		if !errors.Is(err, ErrNameTaken) {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("%d accounts already use the name %q", maxSameName, name)
 }
 
 // handleRefresh gives a member who joined earlier a new token: the app

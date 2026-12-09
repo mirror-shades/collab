@@ -15,15 +15,29 @@ import (
 type fakeForge struct {
 	created   []string
 	members   []string
-	failName  bool
+	names     map[string]string // username -> display name
+	avatars   map[string][]byte
+	failName  bool // every username is taken
 	failToken bool
 }
 
 func (f *fakeForge) CreateUser(ctx context.Context, username, displayName string) error {
-	if f.failName {
+	if f.failName || f.names[username] != "" {
 		return ErrNameTaken
 	}
+	if f.names == nil {
+		f.names = map[string]string{}
+	}
+	f.names[username] = displayName
 	f.created = append(f.created, username)
+	return nil
+}
+
+func (f *fakeForge) SetAvatar(ctx context.Context, username string, png []byte) error {
+	if f.avatars == nil {
+		f.avatars = map[string][]byte{}
+	}
+	f.avatars[username] = png
 	return nil
 }
 
@@ -143,7 +157,38 @@ func TestJoinMissingFields(t *testing.T) {
 	}
 }
 
-func TestJoinNameTakenKeepsInvite(t *testing.T) {
+// Joining again with the same name makes a new account with its own
+// avatar, shown under the same name.
+func TestJoinSameNameMakesNewAccount(t *testing.T) {
+	s, invites, ff := newTestServer(t, nil)
+	var users []string
+	for i := 0; i < 3; i++ {
+		inv, err := invites.Create(time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Logan"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("join %d: status = %d, body %s", i, rec.Code, rec.Body)
+		}
+		var resp map[string]string
+		json.Unmarshal(rec.Body.Bytes(), &resp)
+		users = append(users, resp["user"])
+	}
+	if strings.Join(users, ",") != "logan,logan-2,logan-3" {
+		t.Fatalf("users = %v", users)
+	}
+	for _, u := range users {
+		if ff.names[u] != "Logan" || len(ff.avatars[u]) == 0 {
+			t.Fatalf("%s: name %q, avatar %d bytes", u, ff.names[u], len(ff.avatars[u]))
+		}
+	}
+	if string(ff.avatars["logan"]) == string(ff.avatars["logan-2"]) {
+		t.Fatal("each account should get its own avatar")
+	}
+}
+
+func TestJoinNoFreeNameKeepsInvite(t *testing.T) {
 	s, invites, ff := newTestServer(t, nil)
 	inv, err := invites.Create(time.Hour)
 	if err != nil {
@@ -151,7 +196,7 @@ func TestJoinNameTakenKeepsInvite(t *testing.T) {
 	}
 
 	ff.failName = true
-	if rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Sam"}`); rec.Code != http.StatusConflict {
+	if rec := postJoin(t, s.Handler(), `{"invite":"`+inv.Code+`","name":"Sam"}`); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d", rec.Code)
 	}
 

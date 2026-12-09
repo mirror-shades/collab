@@ -5,6 +5,9 @@
 //	go run build.go             build it
 //	go run build.go -shortcut   build it and put a shortcut on your desktop
 //
+// Invite codes are redeemed on the studio server named in app.go
+// (StudioServer); set COLLAB_SERVER=https://... to build for another one.
+//
 // Plain `go build` can't: Wails needs its build tags (without them the exe
 // only shows an error), Windows needs -H windowsgui (or a console window
 // opens behind the app), and the Svelte window has to be built first.
@@ -47,6 +50,10 @@ func main() {
 
 	exe := filepath.Join(root, "dist", "collab")
 	ldflags := "-s -w"
+	if server := os.Getenv("COLLAB_SERVER"); server != "" {
+		// the server invite codes are redeemed on (default: the one in app.go)
+		ldflags += " -X main.StudioServer=" + server
+	}
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
 		ldflags += " -H windowsgui" // no console window behind the app

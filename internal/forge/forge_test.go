@@ -56,6 +56,28 @@ func TestCreatePR(t *testing.T) {
 	}
 }
 
+func TestOpenPR(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/repos/studio/mygame/pulls" || r.URL.Query().Get("state") != "open" {
+			t.Errorf("request = %s", r.URL)
+		}
+		w.Write([]byte(`[
+			{"number": 3, "head": {"ref": "task/2-other"}, "base": {"ref": "main"}},
+			{"number": 7, "head": {"ref": "task/1-jump"}, "base": {"ref": "main"}}
+		]`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "secret")
+	pr, err := c.OpenPR("studio", "mygame", "task/1-jump", "main")
+	if err != nil || pr == nil || pr.Index != 7 {
+		t.Fatalf("OpenPR = %+v, %v", pr, err)
+	}
+	if pr, err := c.OpenPR("studio", "mygame", "task/9-none", "main"); err != nil || pr != nil {
+		t.Fatalf("OpenPR for a branch with none = %+v, %v", pr, err)
+	}
+}
+
 func TestMergePR(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/repos/studio/mygame/pulls/7/merge" {

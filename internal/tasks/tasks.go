@@ -20,18 +20,23 @@ import (
 
 // Task is one item on the board.
 type Task struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Status    string    `json:"status"`
-	ClaimedBy string    `json:"claimed_by"`
-	Notes     string    `json:"notes"`
-	Comments  []Comment `json:"comments,omitempty"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	ClaimedBy string `json:"claimed_by"` // login, for matching "mine"
+	// who claimed it, for showing: display name and picture
+	ClaimedName   string    `json:"claimed_name,omitempty"`
+	ClaimedAvatar string    `json:"claimed_avatar,omitempty"`
+	Notes         string    `json:"notes"`
+	Comments      []Comment `json:"comments,omitempty"`
 }
 
 // Comment is one message in a task's discussion.
 type Comment struct {
-	By   string `json:"by"`
-	Text string `json:"text"`
+	By     string `json:"by"` // login, or a name for tasks kept locally
+	Name   string `json:"name,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
+	Text   string `json:"text"`
 }
 
 // Done reports whether a task is finished.
@@ -266,7 +271,8 @@ func loadIssues(cfg *config.Config, c *forge.Client) ([]Task, error) {
 			Notes:  i.Body,
 		}
 		if len(i.Assignees) > 0 {
-			t.ClaimedBy = i.Assignees[0].Login
+			a := i.Assignees[0]
+			t.ClaimedBy, t.ClaimedName, t.ClaimedAvatar = a.Login, a.Name(), a.AvatarURL
 		}
 		out = append(out, t)
 	}
@@ -280,12 +286,12 @@ func loadIssues(cfg *config.Config, c *forge.Client) ([]Task, error) {
 			if n == 0 {
 				continue
 			}
-			by := ""
+			c := Comment{Text: strings.TrimSpace(cm.Body)}
 			if cm.User != nil {
-				by = cm.User.Login
+				c.By, c.Name, c.Avatar = cm.User.Login, cm.User.Name(), cm.User.AvatarURL
 			}
 			id := strconv.Itoa(n)
-			byIssue[id] = append(byIssue[id], Comment{By: by, Text: strings.TrimSpace(cm.Body)})
+			byIssue[id] = append(byIssue[id], c)
 		}
 		for k := range out {
 			out[k].Comments = byIssue[out[k].ID]
@@ -308,7 +314,7 @@ func Me(cfg *config.Config) string {
 }
 
 func newID() string {
-	return fmt.Sprintf("t%d", time.Now().Unix())
+	return fmt.Sprintf("t%d", time.Now().UnixNano()) // two tasks in one second must differ
 }
 
 func localPath() (string, error) {
@@ -361,13 +367,18 @@ func WriteBrief(gameDir string, t *Task) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	return os.WriteFile(filepath.Join(dir, "task.md"), []byte(Brief(t)), 0o644)
+}
+
+// Brief is the text of .collab/task.md for a task (nil: no task).
+func Brief(t *Task) string {
 	var b strings.Builder
 	if t == nil {
 		b.WriteString("# No task\n\nThe person opened the assistant without picking a task. Ask what they want to do.\n")
 	} else {
 		fmt.Fprintf(&b, "# Task #%s: %s\n\n", t.ID, t.Title)
 		if t.ClaimedBy != "" {
-			fmt.Fprintf(&b, "Claimed by: %s\n\n", t.ClaimedBy)
+			fmt.Fprintf(&b, "Claimed by: %s\n\n", who(t.ClaimedName, t.ClaimedBy))
 		}
 		b.WriteString("## Notes\n\n")
 		if n := strings.TrimSpace(t.Notes); n != "" {
@@ -378,11 +389,11 @@ func WriteBrief(gameDir string, t *Task) error {
 		if len(t.Comments) > 0 {
 			b.WriteString("\n## Discussion\n")
 			for _, c := range t.Comments {
-				fmt.Fprintf(&b, "\n**%s:**\n%s\n", c.By, strings.TrimSpace(c.Text))
+				fmt.Fprintf(&b, "\n**%s:**\n%s\n", who(c.Name, c.By), strings.TrimSpace(c.Text))
 			}
 		}
 	}
-	return os.WriteFile(filepath.Join(dir, "task.md"), []byte(b.String()), 0o644)
+	return b.String()
 }
 
 // Find returns the task with the given id, or nil.
@@ -393,4 +404,13 @@ func Find(list []Task, id string) *Task {
 		}
 	}
 	return nil
+}
+
+// who names a person for the brief: "Logan (logan-2)" when the display
+// name and login differ, since several accounts can share a name.
+func who(name, login string) string {
+	if name == "" || strings.EqualFold(name, login) {
+		return login
+	}
+	return name + " (" + login + ")"
 }

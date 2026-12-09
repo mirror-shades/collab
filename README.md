@@ -86,7 +86,7 @@ window:
 |---|---|
 | Projects: a game on the server | download it and open it |
 | Projects: + Start a new game | create it on the server with the templates |
-| PLAY | run the game (downloads Godot the first time) |
+| PLAY | run the game (downloads Godot 4.7.2, the pinned version, the first time) |
 | + New (task list) | add an idea to the board |
 | BUILD | claim the selected task, open the assistant in the game folder |
 | SUBMIT | push, open a pull request, merge it, mark the task done |
@@ -124,15 +124,20 @@ offline machine) tasks fall back to a local `tasks.json`.
 
 - Launcher, join server, forge client, templates, docs and the Wails
   window: done.
-- The window has three screens:
-  - **Setup**: your name, the assistant (Claude Code, Codex, OpenCode or your
-    own command), a dev folder and, optionally, the invite link to your
-    group's server; installs Git if missing; desktop shortcut.
-  - **Projects**: once joined, every game on the server (click one that is
-    not downloaded yet to download it), plus the games in the dev folder.
-    "Start a new game" creates the repository on the server with the
-    templates as its first commit; without a server it stays local. The
+- The window has four screens:
+  - **Join**: the first thing the app asks for. Type your invite code (a
+    full invite link works too) and your name; that makes your account on
+    the studio's development server.
+    Without an invite the app cannot be used.
+  - **Setup**: the assistant (Claude Code, Codex, OpenCode or your own
+    command) and a dev folder; installs Git if missing; desktop shortcut.
+  - **Projects**: every game on the studio server (click one that is not
+    downloaded yet to download it). "Start a new game" creates the
+    repository on the server with the templates as its first commit. The
     invite is to the server, not to one game: join once, see everything.
+- The gear in the top right corner can reset the app data on this computer
+  (account, settings, tasks and the saved git login) for testing the join
+  from scratch. Game folders and the downloaded Godot are kept.
   - **Project**: PLAY runs the game in Godot (downloading it if needed).
     BUILD opens the assistant in the game folder, claiming the selected task
     first, and installs the assistant the first time if it is missing.

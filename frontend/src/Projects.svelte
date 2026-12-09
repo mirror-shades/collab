@@ -8,11 +8,7 @@
   let devDir = $state('')
   let loaded = $state(false)
   let error = $state('')
-  let busy = $state('') // '' | join | create | the cloneUrl being downloaded
-
-  let joining = $state(false)
-  let invite = $state('')
-  let name = $state('')
+  let busy = $state('') // '' | create | the cloneUrl being downloaded
 
   let creating = $state(false)
   let gameName = $state('')
@@ -23,7 +19,6 @@
     try {
       lib = await api().Projects()
       devDir = (await api().GetSetup()).devDir
-      name = (await api().Status()).me
     } catch (e) {
       error = errText(e)
     }
@@ -42,7 +37,7 @@
     }
   }
 
-  // a game on this computer opens; one only on the server downloads first
+  // a downloaded game opens; one not downloaded yet downloads first
   const open = (p) =>
     run(p.dir ? '' : p.cloneUrl, async () => {
       if (p.dir) await api().OpenProject(p.dir)
@@ -56,26 +51,12 @@
       onOpen()
     })
 
-  const join = () =>
-    run('join', async () => {
-      await api().JoinServer(invite, name)
-      joining = false
-      invite = ''
-      await load()
-    })
-
-  const toggle = (which) => {
-    joining = which === 'join' ? !joining : false
-    creating = which === 'create' ? !creating : false
-  }
 </script>
 
 <div class="page">
   <section class="box">
     <h1>Projects</h1>
-    {#if lib.joined}
-      <p class="sub">Every game on {lib.server}</p>
-    {/if}
+    <p class="sub">Every game on the studio server ({lib.server})</p>
 
     <div class="list">
       {#each lib.games as p (p.dir || p.cloneUrl)}
@@ -92,29 +73,18 @@
             {#if busy && busy === p.cloneUrl && !p.dir}
               Downloading...
             {:else if !p.dir}
-              On the server · click to download
-            {:else if !p.cloneUrl}
-              Only on this computer
+              Not downloaded yet · click to download
             {/if}
           </span>
         </button>
       {/each}
-      <button class="project add" onclick={() => toggle('create')}>+ Start a new game</button>
-      {#if !lib.joined}
-        <button class="project add" onclick={() => toggle('join')}>+ Join your group's server</button>
-      {/if}
+      <button class="project add" onclick={() => (creating = !creating)}>+ Start a new game</button>
     </div>
 
     {#if lib.problem}<p class="hint">{lib.problem}</p>{/if}
 
-    {#if loaded && lib.games.length === 0 && !joining && !creating}
-      <p class="hint">
-        {#if lib.joined}
-          No games on {lib.server} yet. Start the first one.
-        {:else}
-          No games yet. Join your group's server with the invite link you were sent, or start a game of your own.
-        {/if}
-      </p>
+    {#if loaded && lib.games.length === 0 && !creating && !lib.problem}
+      <p class="hint">No games on the studio server yet. Start the first one.</p>
     {/if}
 
     {#if creating}
@@ -127,15 +97,6 @@
         />
         <button onclick={create} disabled={!!busy || !gameName.trim()}>{busy === 'create' ? 'Creating...' : 'Create'}</button>
       </div>
-    {/if}
-
-    {#if joining}
-      <div class="join">
-        <input bind:value={invite} placeholder="Invite link" {@attach (el) => el.focus()} />
-        <input bind:value={name} placeholder="Your name" class="name" />
-        <button onclick={join} disabled={!!busy || !invite.trim()}>{busy === 'join' ? 'Joining...' : 'Join'}</button>
-      </div>
-      <p class="hint">An invite gets you an account on your group's server. Then every game there shows up here.</p>
     {/if}
 
     {#if error}<p class="error">{error}</p>{/if}
@@ -241,9 +202,6 @@
     min-width: 0;
   }
 
-  .join .name {
-    flex: 0 0 160px;
-  }
 
   .join button {
     padding: 0 18px;

@@ -110,8 +110,9 @@ type Setup struct {
 	HarnessCmd string      `json:"harnessCmd"`
 	DevDir     string      `json:"devDir"`
 	Configured bool        `json:"configured"`
-	Joined     bool        `json:"joined"` // has an account on a server
-	Server     string      `json:"server"` // that server's host
+	Joined     bool        `json:"joined"` // has an account on the studio server
+	Server     string      `json:"server"` // its host
+	User       string      `json:"user"`   // the account there
 }
 
 // GetSetup returns the current choices, with defaults filled in.
@@ -122,8 +123,9 @@ func (a *App) GetSetup() Setup {
 		Harness:    cfg.Harness,
 		HarnessCmd: cfg.HarnessCmd,
 		DevDir:     cfg.DevDir,
-		Configured: cfg.Harness != "" && cfg.DevDir != "",
+		Configured: joined(cfg) && cfg.Harness != "" && cfg.DevDir != "",
 		Joined:     joined(cfg),
+		User:       cfg.ForgeUser,
 	}
 	if u, err := url.Parse(cfg.ForgeURL); err == nil {
 		s.Server = u.Host
@@ -148,8 +150,26 @@ func (a *App) ChooseFolder(start string) (string, error) {
 	}
 	return wruntime.OpenDirectoryDialog(a.ctx, wruntime.OpenDialogOptions{
 		Title:            "Choose your dev folder",
-		DefaultDirectory: start,
+		DefaultDirectory: existingDir(start),
 	})
+}
+
+// existingDir walks up from dir to the nearest folder that exists, because
+// the folder dialog refuses to open on one that doesn't (the suggested dev
+// folder is only created when setup is saved). "" if none does.
+func existingDir(dir string) string {
+	dir = strings.TrimSpace(dir)
+	for dir != "" {
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
 }
 
 // SaveSetup stores the assistant and dev folder.
@@ -181,17 +201,16 @@ func (a *App) SaveSetup(harness, customCmd, devDir string) error {
 
 // ---- projects ----
 
-// Project is one game: a folder on this computer, a repository on the
-// server, or both.
+// Project is one studio game: a repository on the server, and its folder
+// here once downloaded.
 type Project struct {
 	Name        string `json:"name"`
-	Dir         string `json:"dir"`      // "" until it is downloaded
-	CloneURL    string `json:"cloneUrl"` // "" for a game only on this computer
+	Dir         string `json:"dir"` // "" until it is downloaded
+	CloneURL    string `json:"cloneUrl"`
 	Description string `json:"description"`
 }
 
-// Library is the projects screen: every game on the server plus the ones
-// on this computer.
+// Library is the projects screen: every game on the studio server.
 type Library struct {
 	Games   []Project `json:"games"`
 	Joined  bool      `json:"joined"`  // this computer has joined a server
@@ -199,8 +218,9 @@ type Library struct {
 	Problem string    `json:"problem"` // why the server's games are missing
 }
 
-// Projects lists the games in the dev folder (git repos or Godot projects),
-// the last opened game if it lives elsewhere, and every game on the server.
+// Projects lists every game on the studio server, with the folder of each
+// one already downloaded (in the dev folder, or the last opened game).
+// Folders that are not studio games are left out.
 func (a *App) Projects() (Library, error) {
 	cfg := a.config()
 	lib := Library{Joined: joined(cfg), Games: []Project{}}
@@ -215,17 +235,20 @@ func (a *App) Projects() (Library, error) {
 		if seen[key] {
 			return
 		}
-		seen[key] = true
-		p := Project{Name: projectName(dir), Dir: dir}
-		if r := game.RemoteURL(dir); r != "" && game.SameHost(r, cfg.ForgeURL) {
-			p.CloneURL = r
-			if k := repoKey(r); k != "" {
-				byRepo[k] = len(lib.Games)
-			}
+		r := game.RemoteURL(dir)
+		if r == "" || !game.SameHost(r, cfg.ForgeURL) {
+			return // not a studio game
 		}
-		lib.Games = append(lib.Games, p)
+		seen[key] = true
+		if k := repoKey(r); k != "" {
+			byRepo[k] = len(lib.Games)
+		}
+		lib.Games = append(lib.Games, Project{Name: projectName(dir), Dir: dir, CloneURL: r})
 	}
 
+	if !lib.Joined {
+		return lib, nil
+	}
 	if cfg.DevDir != "" {
 		entries, err := os.ReadDir(cfg.DevDir)
 		if err != nil && !os.IsNotExist(err) {
@@ -245,22 +268,20 @@ func (a *App) Projects() (Library, error) {
 		add(cfg.GameDir)
 	}
 
-	if lib.Joined {
-		repos, err := forge.New(cfg.ForgeURL, cfg.Token).ListOrgRepos(cfg.Org)
-		if err != nil {
-			lib.Problem = "Could not reach the server, so only the games on this computer are shown."
+	repos, err := forge.New(cfg.ForgeURL, cfg.Token).ListOrgRepos(cfg.Org)
+	if err != nil {
+		lib.Problem = "Could not reach the studio server, so only the games already downloaded are shown."
+	}
+	for _, r := range repos {
+		if i, ok := byRepo[repoKey(r.CloneURL)]; ok {
+			lib.Games[i].Description = r.Description
+			continue
 		}
-		for _, r := range repos {
-			if i, ok := byRepo[repoKey(r.CloneURL)]; ok {
-				lib.Games[i].Description = r.Description
-				continue
-			}
-			lib.Games = append(lib.Games, Project{
-				Name:        tidyName(r.Name),
-				CloneURL:    r.CloneURL,
-				Description: r.Description,
-			})
-		}
+		lib.Games = append(lib.Games, Project{
+			Name:        tidyName(r.Name),
+			CloneURL:    r.CloneURL,
+			Description: r.Description,
+		})
 	}
 
 	sort.SliceStable(lib.Games, func(i, j int) bool {
@@ -331,8 +352,44 @@ func (a *App) OpenProject(dir string) error {
 	return cfg.Save()
 }
 
+// ResetData forgets everything this computer knows about the app, as if
+// it had never been opened: name, folders, server, token and tasks, and
+// the server login git keeps. It only touches this computer. Game folders
+// and the downloaded Godot stay.
+func (a *App) ResetData() error {
+	cfg := a.config()
+	if cfg.ForgeURL != "" {
+		if err := game.ForgetCredentials(cfg.ForgeURL, cfg.ForgeUser); err != nil {
+			return fmt.Errorf("could not forget the server login: %v", err)
+		}
+	}
+
+	dir, err := config.Dir()
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() == "godot" {
+			continue // a big download, and not about who you are
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return fmt.Errorf("could not delete %s: %v", e.Name(), err)
+		}
+	}
+	a.cfg = &config.Config{}
+	return nil
+}
+
+// StudioServer is the studio's development server, where invite codes are
+// redeemed. build.go sets it from COLLAB_SERVER when that is set.
+var StudioServer = "https://136-80-131-176.sslip.io"
+
 // JoinServer redeems an invite: it makes this person an account on the
-// group's server, so every game there shows up under Projects.
+// studio server. Nothing else in the app works until they have one.
 func (a *App) JoinServer(invite, name string) error {
 	cfg := a.config()
 	name = strings.TrimSpace(name)
@@ -342,7 +399,16 @@ func (a *App) JoinServer(invite, name string) error {
 	if name == "" {
 		return fmt.Errorf("type your name")
 	}
-	server, code, err := join.ParseInvite(strings.TrimSpace(invite), cfg.ServerURL)
+	invite = strings.TrimSpace(invite)
+	if invite == "" {
+		return fmt.Errorf("type your invite code")
+	}
+	// a bare code goes to the studio server; a full link names its own
+	fallback := cfg.ServerURL
+	if fallback == "" {
+		fallback = StudioServer
+	}
+	server, code, err := join.ParseInvite(invite, fallback)
 	if err != nil {
 		return err
 	}

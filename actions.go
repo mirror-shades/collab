@@ -48,11 +48,14 @@ func (a *App) InstallGit() (string, error) {
 
 // ---- starting a new game ----
 
-// NewGame starts a new game. On a server it becomes a repository there
-// that everyone can see; otherwise it is a folder on this computer. Either
-// way it gets the templates and version control, then opens.
+// NewGame starts a new game on the studio server: a repository everyone
+// there can see, downloaded into the dev folder with the templates as its
+// first change, then opened.
 func (a *App) NewGame(name string) (Project, error) {
 	cfg := a.config()
+	if !joined(cfg) {
+		return Project{}, fmt.Errorf("join the studio server first")
+	}
 	if cfg.DevDir == "" {
 		return Project{}, fmt.Errorf("finish setup first")
 	}
@@ -64,23 +67,7 @@ func (a *App) NewGame(name string) (Project, error) {
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 		return Project{}, fmt.Errorf("%s already exists and is not empty", dir)
 	}
-
-	if joined(cfg) {
-		return a.newServerGame(strings.TrimSpace(name), folder, dir)
-	}
-
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return Project{}, fmt.Errorf("could not create %s: %v", dir, err)
-	}
-	if _, err := templates.Copy(dir); err != nil {
-		return Project{}, err
-	}
-	if !game.IsRepo(dir) {
-		if err := game.GitRun(dir, "init", "-b", "main"); err != nil {
-			return Project{}, fmt.Errorf("could not start version control: %v", err)
-		}
-	}
-	return a.opened(dir, "")
+	return a.newServerGame(strings.TrimSpace(name), folder, dir)
 }
 
 // newServerGame creates the repository on the server, downloads it, adds
@@ -158,9 +145,9 @@ func (a *App) SubmitState() SubmitInfo {
 	s := SubmitInfo{}
 	switch {
 	case !game.IsRepo(cfg.GameDir):
-		s.Reason = "This game is only on this computer."
+		s.Reason = "This folder is not a studio game."
 	case cfg.ForgeURL == "" || cfg.RepoURL == "" || cfg.Token == "":
-		s.Reason = "This game is only on this computer, so there is no one to send it to."
+		s.Reason = "This folder is not a studio game, so there is nowhere to send it."
 	default:
 		s.Branch = game.Branch(cfg.GameDir)
 		if s.Branch == "" || s.Branch == "main" || s.Branch == "master" {
@@ -205,7 +192,12 @@ func (a *App) Submit(title, body string) (string, error) {
 	if err := game.GitRun(cfg.GameDir, "push", "-u", "origin", st.Branch); err != nil {
 		return "", fmt.Errorf("could not upload the change: %v", err)
 	}
-	pr, err := client.CreatePR(owner, repo, title, st.Branch, "main", strings.TrimSpace(body))
+	// A review may already be open from an earlier SUBMIT that could not
+	// merge; the push above updated it, so merge that one.
+	pr, err := client.OpenPR(owner, repo, st.Branch, "main")
+	if err == nil && pr == nil {
+		pr, err = client.CreatePR(owner, repo, title, st.Branch, "main", strings.TrimSpace(body))
+	}
 	if err != nil {
 		return "", fmt.Errorf("could not open the review: %v", err)
 	}

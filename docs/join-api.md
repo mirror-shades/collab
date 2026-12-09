@@ -34,9 +34,17 @@ Errors (JSON `{"error": "..."}`):
 |---|---|
 | 400 | missing invite or name |
 | 403 | invalid or used invite |
-| 409 | name already taken |
 | 429 | too many attempts |
 | 500 | server or forge failure |
+
+Every join makes a new account, even with a name someone already has:
+the username is the name's slug, or the first free `slug-2`, `slug-3` ...
+(up to 50), and the display name is the name as typed. Someone who lost
+their account joins again with a new invite and the same name; they get a
+new account and a new avatar. Each account gets a generated identicon (a
+mirrored 5x5 grid in one colour, from a random seed) uploaded as its forge
+avatar before the token is made; the app shows display names and avatars
+on the board.
 
 Invites are single-use and expire. The client stores the token and hands it
 to git's credential helper. The app then lists the organization's
@@ -115,7 +123,8 @@ Notes:
 
 - `TakeInvite` must be atomic (a DB update with `WHERE used = false`) so two
   people can't redeem the same code.
-- `slug` must handle collisions (`sam`, `sam-2`) and reserved names.
+- Usernames that are taken (or reserved by the forge) move on to the next
+  suffix (`sam`, `sam-2`).
 - Rate-limit by IP; invites are the only credential.
 - The member's token has repository, issue and organization scopes (to list
   and create games) and read:user; never admin.

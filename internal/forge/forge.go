@@ -29,11 +29,28 @@ type PullRequest struct {
 	Title string `json:"title"`
 	URL   string `json:"html_url"`
 	State string `json:"state"`
+	Head  struct {
+		Ref string `json:"ref"`
+	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
 }
 
 // User is a forge account.
 type User struct {
-	Login string `json:"login"`
+	Login     string `json:"login"`
+	FullName  string `json:"full_name"`
+	AvatarURL string `json:"avatar_url"`
+}
+
+// Name is what to call the person: their display name, else their login.
+// Several accounts can share a display name (someone who joined again).
+func (u *User) Name() string {
+	if u.FullName != "" {
+		return u.FullName
+	}
+	return u.Login
 }
 
 // Issue is one task on the board.
@@ -91,6 +108,28 @@ func (c *Client) CreatePR(owner, repo, title, head, base, body string) (*PullReq
 		return nil, err
 	}
 	return &pr, nil
+}
+
+// OpenPR returns the open pull request from head into base, or nil.
+// SUBMIT pressed again after a failed merge must reuse it: the forge refuses
+// a second one for the same branch.
+func (c *Client) OpenPR(owner, repo, head, base string) (*PullRequest, error) {
+	for page := 1; page <= 10; page++ {
+		var batch []PullRequest
+		path := fmt.Sprintf("/repos/%s/%s/pulls?state=open&limit=50&page=%d", owner, repo, page)
+		if err := c.do(http.MethodGet, path, nil, &batch); err != nil {
+			return nil, err
+		}
+		for i := range batch {
+			if batch[i].Head.Ref == head && batch[i].Base.Ref == base {
+				return &batch[i], nil
+			}
+		}
+		if len(batch) < 50 {
+			break
+		}
+	}
+	return nil, nil
 }
 
 // MergePR merges a pull request. It returns a readable error when the

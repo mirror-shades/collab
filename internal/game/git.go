@@ -132,6 +132,33 @@ func ConfigureCredentials(forgeURL, username, token string) error {
 	return nil
 }
 
+// ForgetCredentials removes the forge login that ConfigureCredentials
+// stored, leaving git's settings and every other login alone.
+func ForgetCredentials(forgeURL, username string) error {
+	u, err := url.Parse(forgeURL)
+	if err != nil {
+		return err
+	}
+	if u.Scheme == "" {
+		u.Scheme = "https"
+	}
+	if u.Host == "" {
+		return fmt.Errorf("invalid forge URL %q", forgeURL)
+	}
+	in := fmt.Sprintf("protocol=%s\nhost=%s\n", u.Scheme, u.Host)
+	if username != "" {
+		in += "username=" + username + "\n"
+	}
+	cmd := Quiet(exec.Command("git", "credential", "reject"))
+	cmd.Stdin = strings.NewReader(in + "\n")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git credential reject: %v %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
 // Change is one entry in the project history.
 type Change struct {
 	Hash    string `json:"hash"`

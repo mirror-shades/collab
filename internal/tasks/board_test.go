@@ -28,7 +28,7 @@ func TestIssueBoard(t *testing.T) {
 			// returned out of order on purpose; the board sorts by id
 			json.NewEncoder(w).Encode([]map[string]any{
 				{"id": 12, "body": "let's test the boss fight", "user": map[string]string{"login": "alex"}, "issue_url": "https://forge.example.com/studio/game/issues/3"},
-				{"id": 11, "body": " gate it behind a perk ", "user": map[string]string{"login": "sam"}, "issue_url": "https://forge.example.com/studio/game/issues/3"},
+				{"id": 11, "body": " gate it behind a perk ", "user": map[string]string{"login": "sam-2", "full_name": "Sam", "avatar_url": "https://forge.example.com/avatars/s2"}, "issue_url": "https://forge.example.com/studio/game/issues/3"},
 				{"id": 13, "body": "on a pull request", "user": map[string]string{"login": "sam"}, "issue_url": "https://forge.example.com/studio/game/pulls/5"},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/studio/game/issues":
@@ -75,7 +75,7 @@ func TestIssueBoard(t *testing.T) {
 	if list[0].ID != "3" || list[0].ClaimedBy != "sam" || !Done(list[1]) {
 		t.Fatalf("tasks = %+v", list)
 	}
-	if c := list[0].Comments; len(c) != 2 || c[0] != (Comment{By: "sam", Text: "gate it behind a perk"}) || c[1].By != "alex" {
+	if c := list[0].Comments; len(c) != 2 || c[0] != (Comment{By: "sam-2", Name: "Sam", Avatar: "https://forge.example.com/avatars/s2", Text: "gate it behind a perk"}) || c[1].By != "alex" {
 		t.Fatalf("comments on #3 = %+v", c)
 	}
 	if len(list[1].Comments) != 0 {

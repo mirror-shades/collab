@@ -2,7 +2,9 @@
   import { onMount } from 'svelte'
   import { api, errText } from './api.js'
 
-  let { onDone } = $props()
+  // invite: the code from the invite screen, redeemed when Go is pressed;
+  // onBadInvite sends you back there if the server refuses it
+  let { onDone, invite = '', onBadInvite } = $props()
 
   let tools = $state([])
   let harness = $state('claude')
@@ -17,7 +19,6 @@
   let shortcut = $state(true)
   let joined = $state(true)
   let server = $state('')
-  let invite = $state('')
 
   async function checkNeeds() {
     needs = await api().Requirements()
@@ -35,8 +36,11 @@
   onMount(async () => {
     checkNeeds()
     hadShortcut = await api().HasShortcut()
-    name = (await api().Status()).me
+    const me = (await api().Status()).me
     const s = await api().GetSetup()
+    // before joining, "me" is only the computer's account name: leave the box
+    // empty so the placeholder shows
+    if (s.joined) name = me
     tools = s.tools
     harness = s.harness
     devDir = s.devDir
@@ -59,15 +63,19 @@
     saving = true
     try {
       if (needs?.git) throw new Error('Install Git first (the button above).')
-      await api().SetName(name)
-      await api().SaveSetup(harness, customCmd, devDir)
-      if (!joined && invite.trim()) {
+      if (!joined) {
+        if (!name.trim()) throw new Error('Type your name.')
         try {
           await api().JoinServer(invite, name)
         } catch (e) {
-          throw new Error(`Saved, but joining the server failed: ${errText(e)}`)
+          const msg = errText(e)
+          if (/invite/i.test(msg) && onBadInvite) return onBadInvite(msg)
+          throw e
         }
+        joined = true
       }
+      await api().SetName(name)
+      await api().SaveSetup(harness, customCmd, devDir)
       if (!hadShortcut && shortcut) {
         try {
           await api().AddShortcut()
@@ -86,8 +94,6 @@
 
 <div class="page">
   <section class="box">
-    <h1>Setup</h1>
-
     {#if needs?.git}
       <div class="need">
         <p><b>Git is missing.</b> collab uses it to share the game with your team.</p>
@@ -100,42 +106,30 @@
     {/if}
 
     <div class="grid">
-      <label for="name">Your name:</label>
-      <input id="name" bind:value={name} placeholder="what the team calls you" />
+      <input id="name" aria-label="Your name" bind:value={name} placeholder="username" />
 
-      <label for="app">Choose your app:</label>
-      <select id="app" bind:value={harness}>
+      <select id="app" aria-label="Your app" bind:value={harness}>
         {#each tools as t (t.id)}
           <option value={t.id}>{t.name}</option>
         {/each}
       </select>
 
       {#if harness === 'custom'}
-        <label for="cmd">Command to start it:</label>
-        <input id="cmd" bind:value={customCmd} placeholder="e.g. aider" />
+        <input id="cmd" aria-label="Command to start it" bind:value={customCmd} placeholder="e.g. aider" />
       {/if}
 
-      <label for="dir">Choose your dev folder:</label>
       <div class="folder">
-        <input id="dir" bind:value={devDir} />
+        <input id="dir" aria-label="Dev folder" bind:value={devDir} placeholder="dev folder" />
         <button onclick={browse}>Browse</button>
       </div>
 
       {#if joined}
-        <span>Server:</span>
         <span class="dim">{server}</span>
-      {:else}
-        <label for="inv">Invite link:</label>
-        <input id="inv" bind:value={invite} placeholder="optional: from your group, to see every game" />
       {/if}
     </div>
 
     <p class="hint">
-      {#if harness === 'custom'}
-        Make sure the command works in a terminal.
-      {:else}
-        Anything missing (your assistant, the game engine) is installed automatically the first time it's needed.
-      {/if}
+      Game engine and AI harness will be dowloaded if not found
     </p>
 
     {#if !hadShortcut}
@@ -165,18 +159,11 @@
     text-align: center;
   }
 
-  h1 {
-    margin: 0 0 28px;
-    font-size: 24px;
-    font-weight: 500;
-  }
-
   .grid {
     display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 12px 16px;
-    align-items: center;
-    max-width: 520px;
+    grid-template-columns: 1fr;
+    gap: 12px;
+    max-width: 420px;
     margin: 0 auto;
     text-align: left;
   }
