@@ -47,6 +47,7 @@ func (a *App) startup(ctx context.Context) {
 	os.Setenv("PATH", game.PathWithExtras())
 	a.snapshot() // load the config now rather than on the first call
 	forge.Refresh = a.refreshToken
+	go cleanUpUpdate()
 }
 
 // refreshToken asks the join server for a new token when the forge
@@ -665,7 +666,8 @@ func (a *App) Play() (string, error) {
 var startTerminal = openTerminal
 
 // Build opens the assistant in the game folder, installing it first when it
-// is missing. With a task id it claims that task first.
+// is missing. With a task id it opens it on that task; who is assigned is
+// up to each person (Assign), so it changes nothing on the board.
 func (a *App) Build(taskID string) (string, error) {
 	cfg := a.snapshot()
 	if cfg.GameDir == "" {
@@ -678,9 +680,6 @@ func (a *App) Build(taskID string) (string, error) {
 
 	var task *tasks.Task
 	if taskID != "" {
-		if err := tasks.Claim(cfg, taskID); err != nil {
-			return "", err
-		}
 		if task, err = tasks.GetWithComments(cfg, taskID); err != nil {
 			return "", fmt.Errorf("could not read task #%s: %v", taskID, err)
 		}
@@ -750,6 +749,12 @@ func (a *App) AddTask(kind, title, details string) error {
 	cfg := a.snapshot()
 	_, err := tasks.Create(cfg, prefix+title, details, personName(cfg))
 	return err
+}
+
+// Assign puts you on a task, or (on false) takes you off it. Anyone can
+// add or remove themselves, and several people can share a task.
+func (a *App) Assign(taskID string, on bool) error {
+	return tasks.Assign(a.snapshot(), taskID, on)
 }
 
 // Comment adds a message to a task's discussion.

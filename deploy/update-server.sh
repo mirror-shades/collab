@@ -41,6 +41,20 @@ if sudo grep -q '^COLLAB_REPO_URL=' "$ENV_FILE"; then
     echo "   set COLLAB_ORG=$org (the owner of the old game, so it stays listed)"
   fi
 fi
+# art generation: the setting exists (empty = off) so it is easy to find
+if ! sudo grep -q '^PIXELLAB_TOKEN=' "$ENV_FILE"; then
+  printf '%s\n' "# the studio's Pixel Lab API token (pixellab.ai/account); empty = art off" 'PIXELLAB_TOKEN=' \
+    | sudo tee -a "$ENV_FILE" >/dev/null
+  echo "   added an empty PIXELLAB_TOKEN to $ENV_FILE; fill it in to turn art on"
+fi
+# Caddy from before the art endpoints: send /api/assets/* to this server too
+CADDYFILE=/etc/caddy/Caddyfile
+if sudo test -f "$CADDYFILE" && sudo grep -q '@collab path' "$CADDYFILE" \
+    && ! sudo grep -qF '/api/assets/*' "$CADDYFILE"; then
+  sudo sed -i '/@collab path/ s#$# /api/assets/*#' "$CADDYFILE"
+  sudo systemctl reload caddy
+  echo "   routed /api/assets/* to collab-server in $CADDYFILE"
+fi
 sudo grep -q '^COLLAB_ORG=' "$ENV_FILE" || echo "   note: COLLAB_ORG is not set; using the default organization \"games\""
 
 # `collab-invite` makes an invite as the service user with the service's
@@ -51,6 +65,12 @@ sudo tee /usr/local/bin/collab-invite >/dev/null <<EOF
 exec sudo bash -c 'set -a; . $ENV_FILE; set +a; cd /; exec runuser -u collab -- $BIN invite "\$@"' collab-invite "\$@"
 EOF
 sudo chmod 0755 /usr/local/bin/collab-invite
+# `collab-assets report` and `collab-assets balance`, the same way
+sudo tee /usr/local/bin/collab-assets >/dev/null <<EOF
+#!/usr/bin/env bash
+exec sudo bash -c 'set -a; . $ENV_FILE; set +a; cd /; exec runuser -u collab -- $BIN assets "\$@"' collab-assets "\$@"
+EOF
+sudo chmod 0755 /usr/local/bin/collab-assets
 
 echo "==> restarting"
 sudo systemctl daemon-reload

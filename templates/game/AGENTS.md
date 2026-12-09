@@ -84,8 +84,9 @@ beyond this task. Do this instead:
 
 The team plans work on a shared task board in the launcher. Each task has a
 title, notes, and a discussion where teammates (and you) comment. The
-person picks a task and presses **BUILD**, which claims it for them and opens
-you on it. They add new ideas with **+ New**. You can't see the board
+person picks a task and presses **BUILD**, which opens you on it. People
+assign themselves to tasks (several can share one); that's theirs to do,
+not yours. They add new ideas with **+ New**. You can't see the board
 itself, only your own task.
 
 ### Reading and posting
@@ -319,6 +320,7 @@ CREDITS.md         where every outside asset came from
 scenes/            .tscn files, grouped by feature (scenes/player/, scenes/ui/)
 scripts/           .gd files not attached to a single scene
 assets/art/        sprites, textures, models
+assets/generated/  art made with "$COLLAB_APP" asset (see "Making art")
 assets/audio/      music and sound effects
 assets/fonts/
 addons/            third-party plugins, unmodified
@@ -371,6 +373,71 @@ You edit `.tscn` and `.tres` as text, so:
   by the team). Add each one to `CREDITS.md`: file, author, license, link.
 - You may make simple placeholder art in code or as basic shapes; say it's
   a placeholder.
+
+### Making art
+
+The launcher can draw pixel art with Pixel Lab, paid for by the studio.
+It saves everything under `assets/generated/<kind>/<name>/`, with an
+`asset.json` that records how it was made. Run it from the game folder:
+
+```sh
+# bash
+"$COLLAB_APP" asset status
+"$COLLAB_APP" asset image     <name> "description" --size 32x32 [--view side] [--no-bg] [--best]
+"$COLLAB_APP" asset character <name> "description" --size 64 [--directions 8] [--view low-top-down] [--ref file.png]
+"$COLLAB_APP" asset animate   <name> "action" --from assets/generated/characters/<name>/south.png [--frames 8]
+"$COLLAB_APP" asset tileset   <name> "lower terrain" "upper terrain" --tile 16 [--transition "..."] [--view high-top-down]
+"$COLLAB_APP" asset unzoom    <in.png> <out.png>
+```
+
+```powershell
+# PowerShell: always end with | Out-String, or the output is lost
+& $env:COLLAB_APP asset image knight "a small knight with a blue cape" --size 32x32 --no-bg | Out-String
+```
+
+- `<name>` is lowercase, like `knight` or `grass_water`. An existing name is
+  refused; add `--replace` only to remake that asset on purpose.
+- What you get: `image` one picture (`--best` is slower and better);
+  `character` one picture per direction (`south.png`, `north-east.png`, ...);
+  `animate` numbered frames (`frame-00.png`, ...) from one starting frame;
+  `tileset` connecting top-down tiles between two terrains, with the
+  corner layout in `asset.json`. `--view` is `side`, `low-top-down` or
+  `high-top-down`.
+- `--ref`, `--from` and `unzoom` take existing art. Art bigger than 256
+  pixels a side is usually upscaled pixel art, and the launcher shrinks it
+  to true size first.
+- It waits until the art is ready, printing "still drawing..." meanwhile:
+  seconds for an image, often a few minutes for characters, animations and
+  tilesets. Tell the person it's on its way.
+- Exit code 2 means art is off or the studio is out of credits. Say so in
+  one sentence, use placeholder art, and carry on. Don't retry.
+
+When to use it:
+
+- Only when the person asks for art or agrees to it. Each one costs the
+  studio money. Ask before making more than a handful in one go, and
+  before redoing something they already liked.
+- Match the game: use the sizes, view, outline and detail from **Art
+  style** in `GAME.md`, and put them in every description. If that section
+  is missing or empty, settle it with the person first as a design
+  question ("chunky 16-pixel sprites, or more detailed 32-pixel ones? Seen
+  from the side or from above?") and write it in `GAME.md`.
+- Describe the subject, its pose and its colours plainly. Say "transparent
+  background" with `--no-bg` for sprites.
+- Show it in the game (hook it up, then ask them to press PLAY), not as
+  file names. If they want changes, generate again with a changed
+  description; don't hand-edit the pixels.
+- Pixel art must stay sharp: set
+  `rendering/textures/canvas_textures/default_texture_filter=0` (Nearest)
+  in `project.godot` once, if it isn't already.
+- Build animations with `SpriteFrames` in an `AnimatedSprite2D`, and tile
+  sets with `TileSet` resources, from the generated files where they are.
+  Don't move or rename them: `asset.json` and teammates' scenes point at
+  them.
+- Remaking (`--replace`) art that's already been submitted is editing a
+  binary asset: lock its files first, as above.
+- Commit generated files with the work that uses them. Don't add them to
+  `CREDITS.md`: `asset.json` is their record.
 
 ## Never commit
 

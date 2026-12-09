@@ -73,14 +73,35 @@ sudo install -m 0755 ~/collab-server /opt/collab-server/collab-server
 
 sudo cp ~/deploy/collab-server.service /etc/systemd/system/
 sudo cp ~/deploy/collab-server.env.example /etc/collab-server.env
-sudo nano /etc/collab-server.env      # public URL, organization, admin token
+sudo nano /etc/collab-server.env      # public URL, organization, admin token, Pixel Lab token
 sudo chmod 600 /etc/collab-server.env
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now collab-server
 ```
 
-Caddy is already configured to send `/api/join` and `/api/refresh` to it.
+Caddy is already configured to send `/api/join`, `/api/refresh` and
+`/api/assets/*` to it.
+
+### Art generation (Pixel Lab)
+
+Put the studio's Pixel Lab token (from pixellab.ai/account) in
+`PIXELLAB_TOKEN` in `/etc/collab-server.env` and restart. Members never see
+it: the app asks this server, and the server calls Pixel Lab. Empty means
+art is off. There are no per-member limits; Pixel Lab stops at the
+account's credit.
+
+Every generation is recorded, with who, which game, what and what Pixel
+Lab charged, in `/var/lib/collab/spend.jsonl`. Only someone on the VM can
+read it:
+
+```sh
+collab-assets report                        # per member: total, this month, today
+collab-assets report --by game              # or --by kind
+collab-assets report --since 2026-12-01 --member sam
+collab-assets report --csv > spend.csv      # every charge
+collab-assets balance                       # what's left on the Pixel Lab account
+```
 
 ## 5. Check it
 
@@ -112,7 +133,8 @@ redeems codes on the server named by `StudioServer` in `app.go`; build with
 - Forgejo: replace `/opt/forgejo/forgejo`, then `sudo systemctl restart forgejo`.
 - Join server: on the VM, `cd ~/collab && bash deploy/update-server.sh`
   (see below).
-- Invites live in `/var/lib/collab/invites.json`; back that file up.
+- Invites live in `/var/lib/collab/invites.json` and art spending in
+  `/var/lib/collab/spend.jsonl`; back both up.
 
 ### The join server
 

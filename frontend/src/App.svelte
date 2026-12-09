@@ -25,6 +25,34 @@
   // bumped by a reset so every screen starts over
   let generation = $state(0)
 
+  // a newer release, found on start; the corner card offers to install it
+  let version = $state('')
+  let newer = $state('')
+  let updating = $state(false)
+  let updateError = $state('')
+  let updateHidden = $state(false)
+
+  async function checkForUpdate() {
+    try {
+      const u = await api().CheckForUpdate()
+      version = u.current
+      newer = u.available
+    } catch (e) {
+      console.warn(errText(e)) // offline, or GitHub is down: try next start
+    }
+  }
+
+  async function installUpdate() {
+    updating = true
+    updateError = ''
+    try {
+      await api().InstallUpdate() // on success collab restarts as the new version
+    } catch (e) {
+      updateError = errText(e)
+      updating = false
+    }
+  }
+
   function closeMenu() {
     menu = false
     confirming = false
@@ -75,6 +103,7 @@
       error = 'Open this window through the collab app.'
       return
     }
+    checkForUpdate()
     const s = await api().GetSetup()
     // a code entered on an earlier run that setup never redeemed
     if (!s.joined && s.invite) inviteCode = s.invite
@@ -95,6 +124,7 @@
         {#if !confirming}
           {#if canSetup}<button class="item" onclick={openSetup}>Setup</button>{/if}
           <button class="item" onclick={() => (confirming = true)}>Reset app data...</button>
+          {#if version}<p class="version">collab {version}</p>{/if}
         {:else}
           <p>
             Forget your studio account, name, folders and saved login on this computer, as if the app were new?
@@ -108,6 +138,25 @@
         {/if}
       </div>
     {/if}
+  </div>
+{/if}
+
+{#if newer && !updateHidden}
+  <div class="update" role="status">
+    <p><strong>collab {newer}</strong> is out. Updating restarts collab.</p>
+    {#if updateError}
+      <p class="error">{updateError}</p>
+    {/if}
+    <div class="update-row">
+      {#if updateError}
+        <button class="btn" onclick={() => api().OpenUpdatePage()}>Download page</button>
+      {:else}
+        <button class="btn" onclick={() => (updateHidden = true)} disabled={updating}>Later</button>
+      {/if}
+      <button class="btn primary" onclick={installUpdate} disabled={updating}>
+        {updating ? 'Updating...' : updateError ? 'Try again' : 'Update'}
+      </button>
+    </div>
   </div>
 {/if}
 
@@ -315,6 +364,50 @@
 
   .row .danger {
     background: #8a3a2e;
+  }
+
+  .menu .version {
+    margin: 6px 12px 6px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  /* the update offer, out of the way in the bottom right corner */
+  .update {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 90;
+    width: 320px;
+    padding: 14px 16px;
+    background: var(--raised);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+  }
+
+  .update p {
+    margin: 0 0 12px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--soft);
+  }
+
+  .update strong {
+    color: var(--text);
+  }
+
+  .update-row {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .update-row .btn {
+    height: 36px;
+    padding: 0 14px;
+  }
+
+  .update-row .btn:not(.primary) {
+    background: var(--raised-hi);
   }
 
   .center {

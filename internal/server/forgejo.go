@@ -270,6 +270,46 @@ func (f *Forgejo) RefreshToken(ctx context.Context, username, token string) (str
 	return fresh, nil
 }
 
+// Member says which member owns token: a live token whose user is in the
+// members team. Anyone else, the forge's own admin included, is refused.
+func (f *Forgejo) Member(ctx context.Context, token string) (string, error) {
+	var me struct {
+		Login string `json:"login"`
+	}
+	err := f.request(ctx, http.MethodGet, "/api/v1/user", "token "+token, nil, &me)
+	if isStatus(err, http.StatusUnauthorized) || isStatus(err, http.StatusForbidden) {
+		// 403: a token from before read:user; the app refreshes those
+		return "", ErrBadToken
+	}
+	if err != nil {
+		return "", err
+	}
+	if me.Login == "" {
+		return "", ErrBadToken
+	}
+
+	f.mu.Lock()
+	id := f.teamID
+	f.mu.Unlock()
+	if id == 0 {
+		if err := f.EnsureOrg(ctx); err != nil {
+			return "", err
+		}
+		f.mu.Lock()
+		id = f.teamID
+		f.mu.Unlock()
+	}
+	err = f.request(ctx, http.MethodGet, fmt.Sprintf("/api/v1/teams/%d/members/%s", id, me.Login),
+		"token "+f.AdminToken, nil, nil)
+	if isStatus(err, http.StatusNotFound) {
+		return "", ErrBadToken
+	}
+	if err != nil {
+		return "", err
+	}
+	return me.Login, nil
+}
+
 // mintToken creates a token called name, signing in as the user.
 func (f *Forgejo) mintToken(ctx context.Context, username, pw, name string) (string, error) {
 	var out struct {

@@ -75,7 +75,7 @@ func TestIssueBoard(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("tasks = %+v, want 2 (pull request skipped)", list)
 	}
-	if list[0].ID != "3" || list[0].ClaimedBy != "sam" || !Done(list[1]) {
+	if list[0].ID != "3" || len(list[0].Assigned) != 1 || list[0].Assigned[0].Login != "sam" || !Done(list[1]) {
 		t.Fatalf("tasks = %+v", list)
 	}
 	if c := list[0].Comments; len(c) != 2 || c[0] != (Comment{By: "sam-2", Name: "Sam", Avatar: "https://forge.example.com/avatars/s2", Text: "gate it behind a perk"}) || c[1].By != "alex" {
@@ -92,7 +92,7 @@ func TestIssueBoard(t *testing.T) {
 	}
 
 	one, err := Get(cfg, "3")
-	if err != nil || one.Title != "snappier jump" || one.ClaimedBy != "sam" || one.Comments != nil {
+	if err != nil || one.Title != "snappier jump" || len(one.Assigned) != 1 || one.Assigned[0].Login != "sam" || one.Comments != nil {
 		t.Fatalf("Get = %+v, %v", one, err)
 	}
 	if one, err = GetWithComments(cfg, "3"); err != nil || len(one.Comments) != 2 || one.Comments[0].By != "sam-2" {
@@ -109,11 +109,18 @@ func TestIssueBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Claim(cfg, "3"); err != nil {
+	// sam is on #3 already: adding is a no-op, removing empties the list
+	if err := Assign(cfg, "3", true); err != nil || len(patched) != 0 {
+		t.Fatalf("assigning again: %v, patches %+v", err, patched)
+	}
+	if err := Assign(cfg, "3", false); err != nil {
 		t.Fatal(err)
 	}
-	if len(patched) != 1 || patched[0]["assignees"] == nil {
-		t.Fatalf("assign patch = %+v", patched)
+	if len(patched) != 1 {
+		t.Fatalf("unassign patch = %+v", patched)
+	}
+	if a, ok := patched[0]["assignees"].([]any); !ok || len(a) != 0 {
+		t.Fatalf("unassign patch = %+v", patched)
 	}
 
 	if err := Complete(cfg, "3", "done: raised velocity"); err != nil {
@@ -127,11 +134,18 @@ func TestIssueBoard(t *testing.T) {
 	}
 }
 
-func TestClaimRejectsOtherAssignee(t *testing.T) {
+// Assigning yourself keeps everyone else on the task.
+func TestAssignKeepsOthers(t *testing.T) {
+	var patched []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/repos/studio/game/issues/9":
+		switch {
+		case r.URL.Path == "/api/v1/repos/studio/game/issues/9" && r.Method == http.MethodGet:
 			json.NewEncoder(w).Encode(map[string]any{"number": 9, "assignees": []map[string]string{{"login": "alex"}}})
+		case r.URL.Path == "/api/v1/repos/studio/game/issues/9" && r.Method == http.MethodPatch:
+			var patch map[string]any
+			json.NewDecoder(r.Body).Decode(&patch)
+			patched = append(patched, patch)
+			json.NewEncoder(w).Encode(map[string]any{"number": 9})
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		}
@@ -144,8 +158,18 @@ func TestClaimRejectsOtherAssignee(t *testing.T) {
 		Token:     "secret",
 		ForgeUser: "sam",
 	}
-	if err := Claim(cfg, "9"); err == nil {
-		t.Fatal("expected a claim conflict")
+	if err := Assign(cfg, "9", true); err != nil {
+		t.Fatal(err)
+	}
+	if len(patched) != 1 {
+		t.Fatalf("patches = %+v", patched)
+	}
+	if a, _ := patched[0]["assignees"].([]any); len(a) != 2 || a[0] != "alex" || a[1] != "sam" {
+		t.Fatalf("assignees = %v, want alex and sam", patched[0]["assignees"])
+	}
+	// not on it: removing changes nothing
+	if err := Assign(cfg, "9", false); err != nil || len(patched) != 1 {
+		t.Fatalf("removing when not assigned: %v, patches %+v", err, patched)
 	}
 }
 
@@ -160,8 +184,8 @@ func TestNoBoard(t *testing.T) {
 	if _, err := Create(cfg, "add dash", "A quick burst forward.", "Sam"); !errors.Is(err, ErrNoBoard) {
 		t.Errorf("Create: %v", err)
 	}
-	if err := Claim(cfg, "3"); !errors.Is(err, ErrNoBoard) {
-		t.Errorf("Claim: %v", err)
+	if err := Assign(cfg, "3", true); !errors.Is(err, ErrNoBoard) {
+		t.Errorf("Assign: %v", err)
 	}
 	if err := Complete(cfg, "3", ""); !errors.Is(err, ErrNoBoard) {
 		t.Errorf("Complete: %v", err)

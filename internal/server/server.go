@@ -55,6 +55,9 @@ type Server struct {
 	Forge   Forge
 	Config  Config
 	Limiter *Limiter
+	// Assets is pixel art generation; nil when the server has no Pixel
+	// Lab token.
+	Assets *Assets
 }
 
 // New builds a join server.
@@ -71,7 +74,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/check", s.handleCheck)
 	mux.HandleFunc("POST /api/join", s.handleJoin)
 	mux.HandleFunc("POST /api/refresh", s.handleRefresh)
+	mux.HandleFunc("GET /api/assets/status", s.handleAssetStatus)
+	if s.Assets != nil {
+		s.Assets.routes(mux)
+	}
 	return mux
+}
+
+// handleAssetStatus tells the app whether art generation is set up.
+func (s *Server) handleAssetStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"enabled": s.Assets != nil})
 }
 
 // handleCheck says whether an invite would be accepted, without using it:

@@ -11,7 +11,7 @@ friend's PC                                 server
 │ collab.exe              │  POST /api/join│ collab-server              │
 │  - join with an invite  │ ──────────────►│  - redeems single-use invite│
 │  - clone / update       │                │  - creates forge account   │
-│  - claim tasks          │                │  - returns a token         │
+│  - assign yourself      │                │  - returns a token         │
 │  - open the assistant   │                └────────────────────────────┘
 │  - submit + merge       │
 └─────────────────────────┘                ┌────────────────────────────┐
@@ -30,6 +30,8 @@ internal/config             settings in %AppData%\collab
 internal/tasks              task board (Forgejo issues or local JSON)
 internal/game               git, Godot install/run, assistant launch
 internal/join               the /api/join client
+internal/art                `collab asset ...`: art from the server, saved in the game
+internal/pixellab           Pixel Lab API client (server only; see docs/assets.md)
 internal/forge             minimal Forgejo API client (PR + merge)
 internal/server             the join endpoint, invite store, forge client
 cmd/collab-server           the server binary
@@ -124,7 +126,7 @@ window:
 | Projects: + Start a new game | create it on the server with the templates |
 | PLAY | run the game (downloads Godot 4.7.2, the pinned version, the first time) |
 | + New (task list) | add an idea to the board |
-| BUILD | claim the selected task, open the assistant in the game folder |
+| BUILD | open the assistant in the game folder, on the selected task |
 | SUBMIT | push, open a pull request, merge it, mark the task done |
 | "get them" (updates) | pull the team's latest changes |
 
@@ -139,7 +141,7 @@ The game repository's issue tracker on Forgejo. Each issue is a task:
 number      id
 title       title
 state       open / closed (done)
-assignees   claimed_by
+assignees   assigned (each person adds or removes themselves)
 body        notes
 comments    discussion
 ```
@@ -153,7 +155,7 @@ offline machine) tasks fall back to a local `tasks.json`.
 - Forgejo hosts the repo, LFS assets, locks, and pull requests.
 - Friends never log in: the invite flow provisions an account and token,
   and the launcher gives the token to git's credential helper.
-- The assistant follows `AGENTS.md` (claim, branch, LFS lock, headless
+- The assistant follows `AGENTS.md` (branch, close tasks, LFS lock, headless
   checks, commit trailers with credits, merge rules and conflict rules).
 
 ## Status
@@ -175,10 +177,11 @@ offline machine) tasks fall back to a local `tasks.json`.
   (account, settings, tasks and the saved git login) for testing the join
   from scratch. Game folders and the downloaded Godot are kept.
   - **Project**: PLAY runs the game in Godot (downloading it if needed).
-    BUILD opens the assistant in the game folder, claiming the selected task
-    first, and installs the assistant the first time if it is missing.
-    SUBMIT uploads the branch, opens and merges the pull request, and marks
-    the task done. Task
+    BUILD opens the assistant in the game folder on the selected task, and
+    installs the assistant the first time if it is missing. In a task,
+    Assign me / Remove me puts you on it or takes you off; several people
+    can share one. SUBMIT uploads the branch and opens and merges the pull
+    request; it leaves the board alone (the assistant marks tasks done). Task
     cards with their notes and comments sit on the left. The right side
     shows sync status, checked every minute, and either the selected task or
     the recent commit history.

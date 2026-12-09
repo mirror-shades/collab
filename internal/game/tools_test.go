@@ -46,8 +46,11 @@ func TestInstallLineNeedsNode(t *testing.T) {
 	if _, err := InstallLine(codex); err == nil {
 		t.Fatal("expected an error without npm or winget")
 	}
-	claude, _ := ToolByID("claude")
-	if line, err := InstallLine(claude); err != nil || line != claude.Install {
-		t.Fatalf("claude = %q, %v", line, err)
+	// these two install without Node.js
+	for _, id := range []string{"claude", "opencode"} {
+		tool, _ := ToolByID(id)
+		if line, err := InstallLine(tool); err != nil || line != tool.Install {
+			t.Fatalf("%s = %q, %v", id, line, err)
+		}
 	}
 }

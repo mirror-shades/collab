@@ -8,6 +8,8 @@
 //
 // Invite codes are redeemed on the studio server named in app.go
 // (StudioServer); set COLLAB_SERVER=https://... to build for another one.
+// Set COLLAB_VERSION=v0.3.0 to stamp a release's version (the release
+// workflow does); unstamped builds are "dev" and never update themselves.
 //
 // Plain `go build` can't: Wails needs its build tags (without them the exe
 // only shows an error), Windows needs -H windowsgui (or a console window
@@ -57,6 +59,11 @@ func main() {
 		// the server invite codes are redeemed on (default: the one in app.go)
 		ldflags += " -X main.StudioServer=" + server
 	}
+	if v := os.Getenv("COLLAB_VERSION"); v != "" {
+		// a release's tag (v0.3.0): the app updates itself from newer
+		// releases. Without it the app is "dev" and never does.
+		ldflags += " -X main.Version=" + v
+	}
 	tags := "desktop,production" // Wails' release mode
 	var env []string
 	switch runtime.GOOS {
@@ -90,8 +97,12 @@ func main() {
 	}
 }
 
-// version is the app's version, kept in build/app.rc.
+// version is the app's version: COLLAB_VERSION without its v, or else the
+// one kept in build/app.rc.
 func version(root string) string {
+	if v := os.Getenv("COLLAB_VERSION"); v != "" {
+		return strings.TrimPrefix(v, "v")
+	}
 	b, err := os.ReadFile(filepath.Join(root, "build", "app.rc"))
 	if err == nil {
 		for _, line := range strings.Split(string(b), "\n") {

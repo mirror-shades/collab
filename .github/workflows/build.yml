@@ -1,7 +1,8 @@
 # Builds and tests collab on Windows, macOS and Linux on every push to master
 # and every pull request. Pushing a version tag (git tag v0.2.0 && git push
-# origin v0.2.0) also makes a draft release with the three downloads: check
-# it on GitHub, then press Publish.
+# origin v0.2.0) also makes a draft release with the three downloads and
+# SHA256SUMS: check it on GitHub, then press Publish. Once published, the
+# apps of earlier releases offer to update to it.
 name: build
 
 on:
@@ -49,7 +50,11 @@ jobs:
         run: go test ./...
 
       - name: Build
-        run: go run build.go
+        shell: bash
+        run: |
+          # a tag's build knows its version, so it can update itself later
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export COLLAB_VERSION="$GITHUB_REF_NAME"; fi
+          go run build.go
 
       - name: Package
         shell: bash
@@ -121,6 +126,10 @@ jobs:
         with:
           path: out
           merge-multiple: true
+
+      # the app only installs an update whose checksum is listed here
+      - name: Checksums
+        run: cd out && sha256sum collab-* > SHA256SUMS && cat SHA256SUMS
 
       - name: Draft the release
         env:

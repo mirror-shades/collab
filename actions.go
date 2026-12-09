@@ -284,30 +284,42 @@ func (a *App) SubmitState() SubmitInfo {
 			s.Reason = "There are unsaved changes. Ask your assistant to commit them first."
 			break
 		}
+		subjects := unsent(cfg.GameDir)
+		if len(subjects) == 0 {
+			s.Reason = "Nothing new to send: everything on this branch is already in the game."
+			break
+		}
 		s.Can = true
-		s.Title, s.Body = suggestSubmit(cfg.GameDir, s.Branch)
+		s.Title, s.Body = suggestSubmit(s.Branch, subjects)
 	}
 	return s
+}
+
+// unsent lists the subjects of the commits on the current branch that main
+// doesn't have yet, newest first: what SUBMIT would send.
+func unsent(dir string) []string {
+	base := "main"
+	if _, err := game.GitOut(dir, "rev-parse", "--verify", "--quiet", "origin/main"); err == nil {
+		base = "origin/main"
+	}
+	out, err := game.GitOut(dir, "log", "--no-merges", "--format=%s", base+"..HEAD")
+	if err != nil {
+		return nil
+	}
+	var subjects []string
+	for _, s := range strings.Split(out, "\n") {
+		if s = strings.TrimSpace(s); s != "" {
+			subjects = append(subjects, s)
+		}
+	}
+	return subjects
 }
 
 // suggestSubmit drafts the title and description of a submission from the
 // commits it would send. A branch can hold several tasks' work, or part of
 // one, so it is described by what changed, not by a task: one commit gives
 // its own subject; several are listed, under the branch name.
-func suggestSubmit(dir, branch string) (title, body string) {
-	base := "main"
-	if _, err := game.GitOut(dir, "rev-parse", "--verify", "--quiet", "origin/main"); err == nil {
-		base = "origin/main"
-	}
-	out, err := game.GitOut(dir, "log", "--no-merges", "--format=%s", base+"..HEAD")
-	var subjects []string
-	if err == nil {
-		for _, s := range strings.Split(out, "\n") {
-			if s = strings.TrimSpace(s); s != "" {
-				subjects = append(subjects, s)
-			}
-		}
-	}
+func suggestSubmit(branch string, subjects []string) (title, body string) {
 	switch len(subjects) {
 	case 0:
 		return branch, ""

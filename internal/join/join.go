@@ -166,3 +166,7 @@ func isLoopback(host string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// CheckSecure refuses a URL that would send a token over plain http to
+// anything but this machine.
+func CheckSecure(u *url.URL, what string) error { return checkSecure(u, what) }

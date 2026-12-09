@@ -20,14 +20,19 @@ var ErrNoBoard = errors.New("this game is not on the studio server")
 
 // Task is one item on the board.
 type Task struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Status    string `json:"status"`
-	ClaimedBy string `json:"claimed_by"` // login, for matching "mine"
-	// who claimed it, for showing: several accounts can share a name
-	ClaimedName string    `json:"claimed_name,omitempty"`
-	Notes       string    `json:"notes"`
-	Comments    []Comment `json:"comments,omitempty"`
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	Status   string    `json:"status"`
+	Assigned []Person  `json:"assigned"` // who has put themselves on it
+	Notes    string    `json:"notes"`
+	Comments []Comment `json:"comments,omitempty"`
+}
+
+// Person is someone assigned to a task.
+type Person struct {
+	Login  string `json:"login"` // for matching "mine"
+	Name   string `json:"name"`  // for showing: several accounts can share a name
+	Avatar string `json:"avatar,omitempty"`
 }
 
 // Comment is one message in a task's discussion.
@@ -165,8 +170,10 @@ func Create(cfg *config.Config, title, details, author string) (Task, error) {
 	return Task{ID: strconv.Itoa(issue.Number), Title: issue.Title, Status: issue.State}, nil
 }
 
-// Claim assigns a task to this person's forge account.
-func Claim(cfg *config.Config, id string) error {
+// Assign puts this person on a task, or (on false) takes them off it.
+// Everyone else assigned stays: several people can share a task, and each
+// only ever adds or removes themselves.
+func Assign(cfg *config.Config, id string, on bool) error {
 	b, n, err := openIssue(cfg, id)
 	if err != nil {
 		return err
@@ -179,12 +186,25 @@ func Claim(cfg *config.Config, id string) error {
 	if err != nil {
 		return err
 	}
+	logins := []string{}
+	already := false
 	for _, a := range issue.Assignees {
-		if a.Login != login {
-			return fmt.Errorf("already claimed by %s", a.Login)
+		if a == nil {
+			continue
 		}
+		if strings.EqualFold(a.Login, login) {
+			already = true
+			continue
+		}
+		logins = append(logins, a.Login)
 	}
-	_, err = b.c.EditIssue(b.owner, b.repo, n, map[string]any{"assignees": []string{login}})
+	if already == on {
+		return nil // nothing to change
+	}
+	if on {
+		logins = append(logins, login)
+	}
+	_, err = b.c.EditIssue(b.owner, b.repo, n, map[string]any{"assignees": logins})
 	return err
 }
 
@@ -271,9 +291,11 @@ func fromIssue(i forge.Issue) Task {
 		Status: i.State,
 		Notes:  i.Body,
 	}
-	if len(i.Assignees) > 0 {
-		a := i.Assignees[0]
-		t.ClaimedBy, t.ClaimedName = a.Login, a.Name()
+	t.Assigned = []Person{}
+	for _, a := range i.Assignees {
+		if a != nil {
+			t.Assigned = append(t.Assigned, Person{Login: a.Login, Name: a.Name(), Avatar: a.AvatarURL})
+		}
 	}
 	return t
 }
@@ -296,8 +318,12 @@ func Brief(t *Task) string {
 		b.WriteString("# No task\n\nThe person opened the assistant without picking a task. Ask what they want to do.\n")
 	} else {
 		fmt.Fprintf(&b, "# Task #%s: %s\n\n", t.ID, t.Title)
-		if t.ClaimedBy != "" {
-			fmt.Fprintf(&b, "Claimed by: %s\n\n", who(t.ClaimedName, t.ClaimedBy))
+		if len(t.Assigned) > 0 {
+			names := make([]string, len(t.Assigned))
+			for i, p := range t.Assigned {
+				names[i] = who(p.Name, p.Login)
+			}
+			fmt.Fprintf(&b, "Assigned: %s\n\n", strings.Join(names, ", "))
 		}
 		b.WriteString("## Notes\n\n")
 		if n := strings.TrimSpace(t.Notes); n != "" {

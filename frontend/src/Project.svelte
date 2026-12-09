@@ -5,8 +5,8 @@
 
   let { onBack } = $props()
 
-  // who claimed a task, for showing: several accounts can share a name
-  const claimer = (t) => t.claimed_name || t.claimed_by
+  // who is on a task, for showing: several accounts can share a name
+  const names = (t) => (t.assigned ?? []).map((p) => p.name || p.login).join(', ')
 
   let status = $state(null)
   let tasks = $state([])
@@ -52,8 +52,9 @@
   // the line under a task's title
   const meta = (t) => {
     const k = kindOf(t) === 'other' ? '' : label(kindOf(t)) + ' · '
-    if (isDone(t)) return k + (t.claimed_by ? `Done by ${claimer(t)}` : 'Done')
-    return k + (t.claimed_by ? claimer(t) : 'Nobody yet')
+    const on = t.assigned?.length > 0
+    if (isDone(t)) return k + (on ? `Done by ${names(t)}` : 'Done')
+    return k + (on ? names(t) : 'Nobody yet')
   }
 
   const active = $derived(tasks.filter((t) => !isDone(t)))
@@ -70,10 +71,10 @@
     const me = (status?.boardMe || status?.me || '').toLowerCase()
     return inTab.filter((t) => {
       if (kind && kindOf(t) !== kind) return false
-      if (who === 'mine' && (t.claimed_by || '').toLowerCase() !== me) return false
-      if (who === 'free' && t.claimed_by) return false
+      if (who === 'mine' && !isMine(t, me)) return false
+      if (who === 'free' && t.assigned?.length) return false
       if (!q) return true
-      const text = [t.title, t.notes, t.claimed_by, t.claimed_name, ...(t.comments ?? []).map((c) => `${c.by} ${c.name ?? ''} ${c.text}`)]
+      const text = [t.title, t.notes, ...(t.assigned ?? []).map((p) => `${p.login} ${p.name}`), ...(t.comments ?? []).map((c) => `${c.by} ${c.name ?? ''} ${c.text}`)]
       return text.join('\n').toLowerCase().includes(q)
     })
   })
@@ -82,6 +83,23 @@
   const clearFilters = () => ((query = ''), (kind = ''), (who = ''))
 
   const selected = $derived(tasks.find((t) => t.id === selectedId))
+  const isMine = (t, me) => (t.assigned ?? []).some((p) => p.login.toLowerCase() === me)
+  const meOnSelected = $derived(!!selected && isMine(selected, (status?.boardMe || status?.me || '').toLowerCase()))
+
+  async function assign(on) {
+    if (!selected || busy === 'assign') return
+    const id = selected.id
+    busy = 'assign'
+    message = ''
+    try {
+      await api().Assign(id, on)
+      await load()
+    } catch (e) {
+      message = errText(e)
+    } finally {
+      busy = ''
+    }
+  }
   // BUILD only works on tasks that are still open
   const buildTask = $derived(selected && !isDone(selected) ? selected : null)
 
@@ -95,6 +113,15 @@
     check()
     const tick = setInterval(() => (now = Date.now()), 1000)
     const poll = setInterval(check, 60_000)
+    // the assistant commits from its own window: keep SUBMIT's state current
+    // (local git only, so cheap), and at once when you come back to this one
+    const refreshSubmit = async () => {
+      try {
+        submitInfo = await api().SubmitState()
+      } catch {}
+    }
+    const submitPoll = setInterval(refreshSubmit, 5_000)
+    window.addEventListener('focus', refreshSubmit)
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault()
@@ -107,6 +134,8 @@
     return () => {
       clearInterval(tick)
       clearInterval(poll)
+      clearInterval(submitPoll)
+      window.removeEventListener('focus', refreshSubmit)
       window.removeEventListener('keydown', onKey)
     }
   })
@@ -237,11 +266,15 @@
         <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l14 8-14 8z" fill="currentColor" /></svg>
         {busy === 'play' ? 'Starting...' : 'Play'}
       </button>
-      <button class="btn" onclick={openSubmit} disabled={busy === 'submit'} title={submitInfo?.can ? 'Your change is ready to send' : ''}>
+      <!-- greyed out with nothing to send; the wrapper shows why on hover,
+           since a disabled button gets no mouse events -->
+      <span class="submit-wrap" title={submitInfo?.can ? 'Your change is ready to send' : (submitInfo?.reason ?? '')}>
+      <button class="btn" onclick={openSubmit} disabled={busy === 'submit' || !submitInfo?.can}>
         <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-3-6z" fill="none" stroke="currentColor" stroke-width="2" /></svg>
         {busy === 'submit' ? 'Sending...' : 'Submit'}
         {#if submitInfo?.can}<span class="dot new" aria-label="ready"></span>{/if}
       </button>
+      </span>
     </div>
   </header>
 
@@ -361,6 +394,18 @@
       {:else if selected}
         <article class="detail">
           <h1 class:done={isDone(selected)}>{bare(selected)}</h1>
+          <div class="assigned">
+            {#each selected.assigned ?? [] as p (p.login)}
+              <span class="person"><Avatar src={p.avatar} name={p.name || p.login} size={22} />{p.name || p.login}</span>
+            {:else}
+              <span class="nobody">Nobody assigned</span>
+            {/each}
+            {#if !isDone(selected)}
+              <button class="btn small" onclick={() => assign(!meOnSelected)} disabled={busy === 'assign'}>
+                {meOnSelected ? 'Remove me' : 'Assign me'}
+              </button>
+            {/if}
+          </div>
           {#each lines(selected.notes) as l}
             <p class="line">{l}</p>
           {/each}
@@ -487,6 +532,10 @@
   .actions {
     display: flex;
     gap: 2px;
+  }
+
+  .submit-wrap {
+    display: flex;
   }
 
   :global(.btn.small) {
@@ -753,6 +802,25 @@
   }
 
   h1.done {
+    color: var(--dim);
+  }
+
+  .assigned {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin: -8px 0 20px;
+    font-size: 14px;
+  }
+
+  .person {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .nobody {
     color: var(--dim);
   }
 

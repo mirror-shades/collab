@@ -16,6 +16,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "task" {
 		os.Exit(runTaskCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	// `collab asset ...` makes pixel art for it (see assetcmd.go).
+	if len(os.Args) > 1 && os.Args[1] == "asset" {
+		os.Exit(runAssetCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 
 	app := &App{}
 	err := wails.Run(&options.App{

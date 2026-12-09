@@ -11,6 +11,17 @@ One or two sentences: what the game is and what makes it fun.
 | Action | Keys / buttons | Input Map name |
 |---|---|---|
 
+## Art style
+
+Every generated sprite follows this, so art from different people matches.
+
+- Sprite size:
+- Characters:
+- Tiles:
+- View (side / low top-down / high top-down):
+- Outline and detail:
+- Colours and mood:
+
 ## Main scene and structure
 
 - Main scene:

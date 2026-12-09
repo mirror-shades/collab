@@ -81,6 +81,14 @@ func randHex(t *testing.T, n int) string {
 	return hex.EncodeToString(b)
 }
 
+func logins(t *tasks.Task) []string {
+	out := []string{}
+	for _, p := range t.Assigned {
+		out = append(out, p.Login)
+	}
+	return out
+}
+
 func findTask(list []tasks.Task, title string) *tasks.Task {
 	for i := range list {
 		if list[i].Title == title {
@@ -234,8 +242,8 @@ func TestE2E(t *testing.T) {
 			t.Fatalf("%q is not on the board: %+v", taskTitle, app.Tasks())
 		}
 		taskID = task.ID
-		if tasks.Done(*task) || task.ClaimedBy != "" {
-			t.Errorf("new task = %+v, want open and unclaimed", task)
+		if tasks.Done(*task) || len(task.Assigned) != 0 {
+			t.Errorf("new task = %+v, want open and unassigned", task)
 		}
 		if err := app.Comment(taskID, "It happens on the second serve."); err != nil {
 			t.Fatalf("Comment: %v", err)
@@ -270,9 +278,17 @@ func TestE2E(t *testing.T) {
 		if err != nil || !strings.Contains(string(brief), taskTitle) || !strings.Contains(string(brief), "second serve") {
 			t.Errorf("brief = %q, %v", brief, err)
 		}
+		// BUILD leaves the board alone; people assign themselves
 		task, err := tasks.Get(app.snapshot(), taskID)
-		if err != nil || task.ClaimedBy != ada.login() {
-			t.Fatalf("after BUILD the task is %+v, %v; want it claimed by %s", task, err, ada.login())
+		if err != nil || len(task.Assigned) != 0 {
+			t.Fatalf("after BUILD the task is %+v, %v; want it unassigned", task, err)
+		}
+		if err := app.Assign(taskID, true); err != nil {
+			t.Fatalf("Assign: %v", err)
+		}
+		task, err = tasks.Get(app.snapshot(), taskID)
+		if err != nil || strings.Join(logins(task), ",") != ada.login() {
+			t.Fatalf("after assigning the task is %+v, %v; want Ada on it", task, err)
 		}
 	})
 
@@ -321,9 +337,20 @@ func TestE2E(t *testing.T) {
 		if st := app.Status(); st.Game != gameTitle || st.BoardMe != bob.login() {
 			t.Errorf("status = %+v", st)
 		}
-		// Ada has it
-		if _, err := app.Build(taskID); err == nil || !strings.Contains(err.Error(), "already claimed") {
-			t.Errorf("Bob claimed Ada's task: %v", err)
+		// Bob joins Ada on her task, then leaves it to her
+		if err := app.Assign(taskID, true); err != nil {
+			t.Fatalf("Bob Assign: %v", err)
+		}
+		task, err := tasks.Get(app.snapshot(), taskID)
+		if err != nil || strings.Join(logins(task), ",") != ada.login()+","+bob.login() {
+			t.Errorf("with Bob on it the task is %+v, %v; want Ada and Bob", task, err)
+		}
+		if err := app.Assign(taskID, false); err != nil {
+			t.Fatalf("Bob unassign: %v", err)
+		}
+		task, err = tasks.Get(app.snapshot(), taskID)
+		if err != nil || strings.Join(logins(task), ",") != ada.login() {
+			t.Errorf("after Bob left the task is %+v, %v; want only Ada", task, err)
 		}
 	})
 

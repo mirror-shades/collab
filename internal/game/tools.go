@@ -27,10 +27,28 @@ func Tools() []Tool {
 	if runtime.GOOS == "windows" {
 		claudeInstall = `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://claude.ai/install.ps1 | iex"`
 	}
+	// OpenCode ships one standalone program, so it needs no Node.js. Its
+	// script puts it in ~/.opencode/bin; on Windows (no script there) the
+	// same zip is unpacked into that folder.
+	opencodeInstall := "curl -fsSL https://opencode.ai/v2/install | bash"
+	if runtime.GOOS == "windows" {
+		opencodeInstall = `powershell -NoProfile -ExecutionPolicy Bypass -Command "` +
+			`$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; ` +
+			`[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; ` +
+			`$a='x64'; if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $a='arm64' }; ` +
+			`$d=Join-Path $HOME '.opencode\bin'; New-Item -ItemType Directory -Force $d | Out-Null; ` +
+			`$z=Join-Path $env:TEMP 'opencode.zip'; $x=Join-Path $env:TEMP 'opencode-unzip'; ` +
+			`Write-Host 'Downloading OpenCode...'; ` +
+			`Invoke-WebRequest ('https://opencode.ai/update/api/latest/cli/opencode/opencode-windows-' + $a + '.zip') -OutFile $z; ` +
+			`if (Test-Path $x) { Remove-Item -Recurse -Force $x }; Expand-Archive $z $x -Force; ` +
+			`$e=Get-ChildItem $x -Recurse -Filter opencode.exe | Select-Object -First 1; ` +
+			`if (-not $e) { throw 'opencode.exe was not in the download' }; ` +
+			`Copy-Item $e.FullName $d -Force; Remove-Item -Recurse -Force $x, $z"`
+	}
 	return []Tool{
 		{ID: "claude", Name: "Claude Code", Command: "claude", Install: claudeInstall},
 		{ID: "gpt", Name: "Codex", Command: "codex", Install: "npm install -g @openai/codex", Needs: "npm"},
-		{ID: "opencode", Name: "OpenCode", Command: "opencode", Install: "npm install -g opencode-ai", Needs: "npm"},
+		{ID: "opencode", Name: "OpenCode", Command: "opencode", Install: opencodeInstall},
 	}
 }
 
@@ -82,7 +100,10 @@ func extraBinDirs() []string {
 	if err != nil {
 		return nil
 	}
-	dirs := []string{filepath.Join(home, ".local", "bin")}
+	dirs := []string{
+		filepath.Join(home, ".local", "bin"),
+		filepath.Join(home, ".opencode", "bin"), // OpenCode's own installer
+	}
 	if runtime.GOOS == "windows" {
 		if ad := os.Getenv("APPDATA"); ad != "" {
 			dirs = append(dirs, filepath.Join(ad, "npm")) // npm install -g

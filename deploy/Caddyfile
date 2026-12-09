@@ -1,9 +1,9 @@
 __HOST__ {
 	encode gzip
 
-	# the invite-check, join and token-refresh endpoints (collab-server); the forge's own
-	# API lives under /api/v1/ and falls through to the block below
-	@collab path /api/join /api/join/* /api/check /api/refresh
+	# the invite-check, join, token-refresh and art endpoints (collab-server); the
+	# forge's own API lives under /api/v1/ and falls through to the block below
+	@collab path /api/join /api/join/* /api/check /api/refresh /api/assets/*
 	handle @collab {
 		reverse_proxy 127.0.0.1:8081
 	}

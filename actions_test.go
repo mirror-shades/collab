@@ -109,16 +109,19 @@ func TestSuggestSubmit(t *testing.T) {
 	}
 	commit("a.txt", "start")
 	gitIn(t, dir, "switch", "-q", "-c", "work/paddle")
+	if u := unsent(dir); len(u) != 0 {
+		t.Errorf("a fresh branch has nothing to send, got %q", u) // SUBMIT greys out
+	}
 
-	if title, body := suggestSubmit(dir, "work/paddle"); title != "work/paddle" || body != "" {
+	if title, body := suggestSubmit("work/paddle", unsent(dir)); title != "work/paddle" || body != "" {
 		t.Errorf("no commits: %q, %q", title, body)
 	}
 	commit("b.txt", "fix(paddle): shorter collision box")
-	if title, body := suggestSubmit(dir, "work/paddle"); title != "fix(paddle): shorter collision box" || body != "" {
+	if title, body := suggestSubmit("work/paddle", unsent(dir)); title != "fix(paddle): shorter collision box" || body != "" {
 		t.Errorf("one commit: %q, %q", title, body)
 	}
 	commit("c.txt", "feat(ball): second ball")
-	title, body := suggestSubmit(dir, "work/paddle")
+	title, body := suggestSubmit("work/paddle", unsent(dir))
 	if title != "work/paddle" || body != "- fix(paddle): shorter collision box\n- feat(ball): second ball" {
 		t.Errorf("two commits: %q, %q", title, body)
 	}
