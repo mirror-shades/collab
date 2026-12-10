@@ -137,14 +137,7 @@
   })
 
   const money = (v) => `$${v.toFixed(2)}`
-  const itemMoney = (v) => (v > 0 && v < 0.01 ? '<$0.01' : money(v))
   const gensText = (n) => `${Number.isInteger(n) ? n : n.toFixed(1)} generation${n === 1 ? '' : 's'}`
-  const cost = (c) => {
-    const parts = []
-    if (c.usd != null) parts.push((estimated(c.kind) ? '≈' : '') + itemMoney(c.usd))
-    if (c.generations) parts.push(gensText(c.generations))
-    return parts.join(' · ') || '—'
-  }
   const KIND_NAMES = {
     image: 'Picture',
     character: 'Character',
@@ -168,7 +161,6 @@
   })
   const shortDate = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 
-  const recentGen = $derived([...generations].reverse().slice(0, 15))
   const recentSub = $derived(submissions.slice(0, 15))
 </script>
 
@@ -280,36 +272,19 @@
         {/if}
       </section>
 
-      <div class="lists">
-        <section>
-          <h2>Recent generations</h2>
-          {#each recentGen as g, i (i)}
-            <div class="item">
-              <div class="item-main">
-                <span class="item-title">{g.description || kindName(g.kind)}</span>
-                <span class="item-meta">{kindName(g.kind)}{g.game ? ` · ${g.game}` : ''} · {shortDate(g.time)}{g.status && g.status !== 'completed' ? ` · ${g.status}` : ''}</span>
-              </div>
-              <span class="item-cost">{cost(g)}</span>
+      <section>
+        <h2>Recent submissions</h2>
+        {#each recentSub as s, i (i)}
+          <div class="item">
+            <div class="item-main">
+              <span class="item-title">{s.title}</span>
+              <span class="item-meta">{s.game} · {shortDate(s.time)}{s.merged ? '' : ' · not merged'}</span>
             </div>
-          {:else}
-            <p class="empty">Nothing yet</p>
-          {/each}
-        </section>
-
-        <section>
-          <h2>Recent submissions</h2>
-          {#each recentSub as s, i (i)}
-            <div class="item">
-              <div class="item-main">
-                <span class="item-title">{s.title}</span>
-                <span class="item-meta">{s.game} · {shortDate(s.time)}{s.merged ? '' : ' · not merged'}</span>
-              </div>
-            </div>
-          {:else}
-            <p class="empty">Nothing yet</p>
-          {/each}
-        </section>
-      </div>
+          </div>
+        {:else}
+          <p class="empty">Nothing yet</p>
+        {/each}
+      </section>
     {/if}
   </div>
 </div>
@@ -359,8 +334,7 @@
     padding: 32px 56px 56px;
   }
 
-  .body > section,
-  .lists {
+  .body > section {
     max-width: 920px;
     margin: 0 auto 40px;
   }
@@ -634,13 +608,7 @@
     text-align: right;
   }
 
-  /* ---- lists ---- */
-  .lists {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 40px;
-  }
-
+  /* ---- submissions ---- */
   .item {
     display: flex;
     align-items: flex-start;
@@ -669,13 +637,6 @@
     color: var(--dim);
   }
 
-  .item-cost {
-    flex: none;
-    font-size: 13px;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-
   .empty {
     color: var(--dim);
     font-size: 14px;
@@ -687,8 +648,7 @@
       padding: 24px 16px 40px;
     }
 
-    .tiles,
-    .lists {
+    .tiles {
       grid-template-columns: 1fr;
     }
   }
