@@ -4,7 +4,8 @@
 
   let { onOpen, onNew, onAdd } = $props()
 
-  let lib = $state({ games: [], joined: false, server: '', problem: '' })
+  let lib = $state({ games: [], archived: [], joined: false, server: '', problem: '' })
+  let showArchived = $state(false)
   let devDir = $state('')
   let loaded = $state(false)
   let error = $state('')
@@ -33,6 +34,12 @@
       busy = ''
     }
   }
+
+  const restore = (p) =>
+    run('restore:' + p.cloneUrl, async () => {
+      await api().RestoreGame(p.cloneUrl)
+      await load()
+    })
 
   // a downloaded game opens; one not downloaded yet downloads first
   const open = (p) =>
@@ -74,6 +81,26 @@
 
     {#if lib.problem}<p class="hint">{lib.problem}</p>{/if}
     {#if error}<p class="error">{error}</p>{/if}
+
+    {#if lib.archived?.length}
+      <button class="archived-toggle" onclick={() => (showArchived = !showArchived)} aria-expanded={showArchived}>
+        <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" class:open={showArchived}><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+        Archived games ({lib.archived.length})
+      </button>
+      {#if showArchived}
+        {#each lib.archived as p (p.dir || p.cloneUrl)}
+          <div class="game archived">
+            <span class="text">
+              <span class="name">{p.name}</span>
+              {#if p.description && p.description !== p.name}<span class="desc">{p.description}</span>{/if}
+            </span>
+            <button class="action" onclick={() => restore(p)} disabled={!!busy}>
+              {busy === 'restore:' + p.cloneUrl ? 'Restoring...' : 'Restore'}
+            </button>
+          </div>
+        {/each}
+      {/if}
+    {/if}
   </section>
 </div>
 
@@ -160,6 +187,43 @@
     background: var(--raised-hi);
     font-size: 14px;
     font-weight: 600;
+  }
+
+  .archived-toggle {
+    align-self: flex-start;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    margin-top: 32px;
+    padding: 0 8px;
+    margin-left: -8px;
+    font-size: 14px;
+    color: var(--dim);
+  }
+
+  .archived-toggle:hover {
+    color: var(--text);
+  }
+
+  .archived-toggle svg {
+    transition: transform 0.12s;
+  }
+
+  .archived-toggle svg.open {
+    transform: rotate(90deg);
+  }
+
+  .game.archived {
+    background: var(--sunk);
+  }
+
+  .game.archived .name {
+    color: var(--muted);
+  }
+
+  .action:hover:not(:disabled) {
+    background: var(--primary);
   }
 
   .empty,

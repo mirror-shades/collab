@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -308,6 +309,23 @@ func (f *Forgejo) Member(ctx context.Context, token string) (string, error) {
 		return "", err
 	}
 	return me.Login, nil
+}
+
+// EditGame changes a game's repository in the organization.
+func (f *Forgejo) EditGame(ctx context.Context, repo string, e GameEdit) (*GameRepo, error) {
+	var out GameRepo
+	path := "/api/v1/repos/" + url.PathEscape(f.Org) + "/" + url.PathEscape(repo)
+	err := f.request(ctx, http.MethodPatch, path, "token "+f.AdminToken, e, &out)
+	switch {
+	case isStatus(err, http.StatusNotFound):
+		return nil, ErrNoGame
+	case e.Name != nil && (isStatus(err, http.StatusConflict) || isStatus(err, http.StatusUnprocessableEntity)):
+		// Forgejo says 422 "repository with the same name already exists"
+		return nil, ErrGameExists
+	case err != nil:
+		return nil, err
+	}
+	return &out, nil
 }
 
 // mintToken creates a token called name, signing in as the user.

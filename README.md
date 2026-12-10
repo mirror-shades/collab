@@ -30,11 +30,12 @@ internal/config             settings in %AppData%\collab
 internal/tasks              task board (Forgejo issues or local JSON)
 internal/game               git, Godot install/run, assistant launch
 internal/join               the /api/join client
+internal/studio             the /api/games client: rename, describe, archive
 internal/art                `collab asset ...`: art from the server, saved in the game
 internal/pixellab           Pixel Lab API client (server only; see docs/assets.md)
 internal/fal                fal.ai API client: sound effects, music, voices (server only)
 internal/forge             minimal Forgejo API client (PR + merge)
-internal/server             the join endpoint, invite store, forge client
+internal/server             the join and game-settings endpoints, invite store, forge client
 cmd/collab-server           the server binary
 templates/game              AGENTS.md (+ CLAUDE.md), GAME.md, .gitignore, .gitattributes
 docs/join-api.md            the join contract
@@ -136,6 +137,8 @@ window:
 | Projects: a game on the server | download it and open it |
 | Projects: + Start a new game | create it on the server with the templates |
 | Projects: Add a game | copy a Godot game from this computer to the server, with the templates |
+| Projects: Archived games | list archived games, and Restore one |
+| Project: gear by the game's name | rename, describe or archive the game for everyone |
 | PLAY | run the game (downloads Godot 4.7.2, the pinned version, the first time) |
 | + New (task list) | add an idea to the board |
 | BUILD | open the assistant in the game folder, on the selected task |
@@ -192,7 +195,8 @@ offline machine) tasks fall back to a local `tasks.json`.
     unticks. The game's `.gitignore` and `.gitattributes` gain the studio's
     lines rather than being replaced, and any assistant rules it had move
     into `GAME.md` under collab's `AGENTS.md`. If the upload stops partway,
-    adding it again carries on. The
+    adding it again carries on. Archived games are folded away at the
+    bottom, where anyone can restore one. The
     invite is to the server, not to one game: join once, see everything.
 - The gear in the top right corner can reset the app data on this computer
   (account, settings, tasks and the saved git login) for testing the join
@@ -206,7 +210,16 @@ offline machine) tasks fall back to a local `tasks.json`.
     request; it leaves the board alone (the assistant marks tasks done). Task
     cards with their notes and comments sit on the left. The right side
     shows sync status, checked every minute, and either the selected task or
-    the recent commit history.
+    the recent commit history. The gear by the game's name opens its
+    settings (`gamesettings.go`): renaming changes `project.godot`, the top
+    of `GAME.md` and the repository's name on the server; the description
+    goes into `project.godot` and the server. The files change as one commit
+    on main through the forge's API, so nobody's copy is touched; the
+    repository is renamed by collab-server (`PATCH /api/games/{repo}`),
+    since members cannot rename one. Folders keep their names. Everyone
+    else's copy follows the new name the next time collab lists the games:
+    the forge still answers to the old name and says the new one. Archiving
+    takes a game off everyone's list.
 - The `*_test.go` files at the root cover the backend without a GUI. The UI was clicked
   through against a mocked backend; BUILD/PLAY have not been run in the real
   window yet.

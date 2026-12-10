@@ -3,6 +3,7 @@
   import { api, errText, ago } from './api.js'
   import Avatar from './Avatar.svelte'
   import Art from './Art.svelte'
+  import GameSettings from './GameSettings.svelte'
 
   let { onBack } = $props()
 
@@ -28,6 +29,8 @@
   let subBody = $state('')
   let subError = $state('')
   let subDone = $state('') // the server's reply once sent; the pop-up then just says so
+
+  let settingsOpen = $state(false)
 
   let adding = $state(false)
   let newKind = $state('bug') // bug | feature
@@ -260,6 +263,12 @@
       {status?.game ?? ''}
       <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
     </button>
+    <button class="gear" onclick={() => (settingsOpen = true)} title="Game settings" aria-label="Game settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+    </button>
 
     <div class="views" role="tablist" aria-label="View">
       <button role="tab" aria-selected={view === 'tasks'} class:on={view === 'tasks'} onclick={() => (view = 'tasks')}>Tasks</button>
@@ -476,6 +485,10 @@
   </div>
   {/if}
 
+  {#if settingsOpen}
+    <GameSettings onClose={() => (settingsOpen = false)} onSaved={load} onArchived={onBack} />
+  {/if}
+
   {#if submitting}
     <!-- the backdrop closes on a click outside, but not while sending -->
     <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && busy !== 'submit' && closeSubmit()}>
@@ -549,6 +562,21 @@
 
   .game:hover {
     background: var(--raised);
+  }
+
+  .gear {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    margin-left: -8px;
+    color: var(--dim);
+  }
+
+  .gear:hover {
+    background: var(--raised);
+    color: var(--text);
   }
 
   .views {

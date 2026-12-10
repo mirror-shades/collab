@@ -105,6 +105,7 @@ func serve(args []string) {
 		server.Config{PublicURL: *publicURL, ForgeURL: *forgeURL, Org: *org},
 		server.NewLimiter(10, 10*time.Minute),
 	)
+	s.Games = server.NewGames(forge)
 
 	if *pixellabToken != "" || *falKey != "" {
 		jobs, err := server.OpenAssetJobs(filepath.Join(*dataDir, "asset-jobs.json"))

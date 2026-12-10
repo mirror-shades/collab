@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -276,6 +275,8 @@ type Library struct {
 	Joined  bool      `json:"joined"`  // this computer has joined a server
 	Server  string    `json:"server"`  // its host, for display
 	Problem string    `json:"problem"` // why the server's games are missing
+	// Archived games are off the list until someone restores them.
+	Archived []Project `json:"archived"`
 }
 
 // Projects lists every game on the studio server, with the folder of each
@@ -283,7 +284,7 @@ type Library struct {
 // Folders that are not studio games are left out.
 func (a *App) Projects() (Library, error) {
 	cfg := a.snapshot()
-	lib := Library{Joined: joined(cfg), Games: []Project{}}
+	lib := Library{Joined: joined(cfg), Games: []Project{}, Archived: []Project{}}
 	if u, err := url.Parse(cfg.ForgeURL); err == nil {
 		lib.Server = u.Host
 	}
@@ -331,22 +332,60 @@ func (a *App) Projects() (Library, error) {
 	repos, err := forge.New(cfg.ForgeURL, cfg.Token).ListOrgRepos(cfg.Org)
 	if err != nil {
 		lib.Problem = "Could not reach the studio server, so only the games already downloaded are shown."
+	} else {
+		// a downloaded game the server doesn't list under its name may
+		// have been renamed: its copy follows the new name
+		listed := map[string]bool{}
+		for _, r := range repos {
+			listed[repoKey(r.CloneURL)] = true
+		}
+		for i := range lib.Games {
+			k := repoKey(lib.Games[i].CloneURL)
+			if k == "" || listed[k] {
+				continue
+			}
+			if u := a.followRename(lib.Games[i].Dir); u != "" {
+				delete(byRepo, k)
+				lib.Games[i].CloneURL = u
+				byRepo[repoKey(u)] = i
+			}
+		}
 	}
+	archived := map[int]bool{} // downloaded games whose repository is archived
 	for _, r := range repos {
 		if i, ok := byRepo[repoKey(r.CloneURL)]; ok {
 			lib.Games[i].Description = r.Description
+			archived[i] = r.Archived
 			continue
 		}
-		lib.Games = append(lib.Games, Project{
+		p := Project{
 			Name:        tidyName(r.Name),
 			CloneURL:    r.CloneURL,
 			Description: r.Description,
-		})
+		}
+		if r.Archived {
+			lib.Archived = append(lib.Archived, p)
+		} else {
+			lib.Games = append(lib.Games, p)
+		}
+	}
+	if len(archived) > 0 {
+		kept := lib.Games[:0:0]
+		for i, p := range lib.Games {
+			if archived[i] {
+				lib.Archived = append(lib.Archived, p)
+			} else {
+				kept = append(kept, p)
+			}
+		}
+		lib.Games = kept
 	}
 
-	sort.SliceStable(lib.Games, func(i, j int) bool {
-		return strings.ToLower(lib.Games[i].Name) < strings.ToLower(lib.Games[j].Name)
-	})
+	for _, list := range [][]Project{lib.Games, lib.Archived} {
+		sort.SliceStable(list, func(i, j int) bool {
+			return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
+		})
+	}
 	return lib, nil
 }
 
@@ -374,17 +413,8 @@ func isProject(dir string) bool {
 
 // projectName reads config/name from project.godot, else tidies the folder name.
 func projectName(dir string) string {
-	if f, err := os.Open(filepath.Join(dir, "project.godot")); err == nil {
-		defer f.Close()
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if v, ok := strings.CutPrefix(line, "config/name="); ok {
-				if v = strings.Trim(v, `"`); v != "" {
-					return v
-				}
-			}
-		}
+	if v := godotSetting(dir, "config/name"); v != "" {
+		return v
 	}
 	return tidyName(filepath.Base(dir))
 }

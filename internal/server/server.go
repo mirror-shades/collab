@@ -58,6 +58,8 @@ type Server struct {
 	// Assets is art (Pixel Lab) and sound (fal.ai) generation; nil when
 	// the server has neither key.
 	Assets *Assets
+	// Games renames, describes and archives games; nil leaves that off.
+	Games *Games
 }
 
 // New builds a join server.
@@ -77,6 +79,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/assets/status", s.handleAssetStatus)
 	if s.Assets != nil {
 		s.Assets.routes(mux)
+	}
+	if s.Games != nil {
+		s.Games.routes(mux)
 	}
 	return mux
 }

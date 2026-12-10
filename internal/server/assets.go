@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,13 +39,8 @@ type Assets struct {
 	UnsettledAfter time.Duration
 
 	mu    sync.Mutex
-	seen  map[string]authHit // sha256(token) -> member
+	gate  *memberGate
 	clock func() time.Time
-}
-
-type authHit struct {
-	member  string
-	expires time.Time
 }
 
 const (
@@ -59,12 +52,14 @@ const (
 
 // NewAssets wires up asset generation.
 func NewAssets(pl *pixellab.Client, auth MemberAuth, jobs *AssetJobStore, ledger *Ledger) *Assets {
-	return &Assets{
+	a := &Assets{
 		PL: pl, Auth: auth, Jobs: jobs, Ledger: ledger,
 		UnsettledAfter: defaultUnsettled,
-		seen:           map[string]authHit{},
 		clock:          time.Now,
 	}
+	a.gate = newMemberGate(auth)
+	a.gate.clock = func() time.Time { return a.clock() }
+	return a
 }
 
 func (a *Assets) routes(mux *http.ServeMux) {
@@ -85,47 +80,9 @@ func (a *Assets) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/assets/edit", a.member(a.handleEdit))
 }
 
-type memberHandler func(w http.ResponseWriter, r *http.Request, member string)
-
 // member checks the forge token in "Authorization: token <t>".
 func (a *Assets) member(h memberHandler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "token ")
-		token = strings.TrimSpace(token)
-		if !ok || token == "" {
-			writeError(w, http.StatusUnauthorized, "sign in first")
-			return
-		}
-		sum := sha256.Sum256([]byte(token))
-		key := hex.EncodeToString(sum[:])
-
-		a.mu.Lock()
-		hit, cached := a.seen[key]
-		a.mu.Unlock()
-		if !cached || a.clock().After(hit.expires) {
-			m, err := a.Auth.Member(r.Context(), token)
-			if err != nil {
-				if errors.Is(err, ErrBadToken) {
-					writeError(w, http.StatusUnauthorized, "token not recognized")
-					return
-				}
-				log.Printf("assets: checking a token: %v", err)
-				writeError(w, http.StatusBadGateway, "could not reach the forge")
-				return
-			}
-			hit = authHit{member: m, expires: a.clock().Add(authCacheFor)}
-			a.mu.Lock()
-			for k, v := range a.seen {
-				if a.clock().After(v.expires) {
-					delete(a.seen, k)
-				}
-			}
-			a.seen[key] = hit
-			a.mu.Unlock()
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxAssetBody)
-		h(w, r, hit.member)
-	}
+	return a.gate.wrap(h, maxAssetBody)
 }
 
 // common is in every generate request.

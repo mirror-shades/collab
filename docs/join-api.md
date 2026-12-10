@@ -90,6 +90,23 @@ The server proves the token is theirs before issuing a new one:
 3. Mint `collab-launcher-<time>` with the current scopes and delete the
    old token.
 
+## `PATCH /api/games/{repo}`
+
+Game settings: rename a game's repository, change its description, or
+archive and restore it. Members can write to every game but these need
+admin rights on the repository, so the server does them with its admin
+token, for any member (`Authorization: token <forge token>`, as for
+`/api/assets/*`).
+
+Request: any of `{"name": "space_pong", "description": "...", "archived":
+true}`. `name` is the repository's new name (letters, digits, `_`, `.`,
+`-`); `description` is up to 255 characters. Success `200` is the
+repository after the change: `{"name", "description", "clone_url",
+"archived"}`. `409` means another game has that name, `404` no such game,
+`401` not a member. An older server hands the path on to the forge,
+which answers `404` or `405` without an `error` field; the app then says
+the server is out of date.
+
 ## Server sketch
 
 ```go

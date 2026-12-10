@@ -4,6 +4,7 @@ package forge
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -234,7 +235,81 @@ type Repo struct {
 	Description string `json:"description"`
 	CloneURL    string `json:"clone_url"`
 	Empty       bool   `json:"empty"`
+	Archived    bool   `json:"archived"`
 	Updated     string `json:"updated_at"`
+}
+
+// GetRepo looks up one repository. The forge answers for a renamed one
+// under its old name too, sending it as it is now.
+func (c *Client) GetRepo(owner, repo string) (*Repo, error) {
+	var r Repo
+	if err := c.do(http.MethodGet, repoPath(owner, repo), nil, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// GetFile reads a file from a branch: its bytes and the blob SHA that
+// ChangeFiles needs to replace it. A missing file is (nil, "", nil).
+func (c *Client) GetFile(owner, repo, path, ref string) ([]byte, string, error) {
+	var f struct {
+		Type     string `json:"type"`
+		Encoding string `json:"encoding"`
+		Content  string `json:"content"`
+		SHA      string `json:"sha"`
+	}
+	p := repoPath(owner, repo) + "/contents/" + escapePath(path) + "?ref=" + url.QueryEscape(ref)
+	_, err := c.send(http.MethodGet, p, nil, &f)
+	var nf *notFound
+	if errors.As(err, &nf) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if f.Type != "file" || f.Encoding != "base64" {
+		return nil, "", fmt.Errorf("%s is not a file", path)
+	}
+	b, err := base64.StdEncoding.DecodeString(f.Content)
+	if err != nil {
+		return nil, "", fmt.Errorf("reading %s: %v", path, err)
+	}
+	return b, f.SHA, nil
+}
+
+// FileChange replaces one file's content; SHA is the blob it replaces.
+type FileChange struct {
+	Path    string
+	Content []byte
+	SHA     string
+}
+
+// ChangeFiles commits new contents for files straight onto a branch, as
+// the token's owner.
+func (c *Client) ChangeFiles(owner, repo, branch, message string, files []FileChange) error {
+	list := make([]map[string]string, len(files))
+	for i, f := range files {
+		list[i] = map[string]string{
+			"operation": "update",
+			"path":      f.Path,
+			"content":   base64.StdEncoding.EncodeToString(f.Content),
+			"sha":       f.SHA,
+		}
+	}
+	return c.do(http.MethodPost, repoPath(owner, repo)+"/contents", map[string]any{
+		"branch":  branch,
+		"message": message,
+		"files":   list,
+	}, nil)
+}
+
+// escapePath escapes each part of a path in a repository.
+func escapePath(p string) string {
+	parts := strings.Split(p, "/")
+	for i, s := range parts {
+		parts[i] = url.PathEscape(s)
+	}
+	return strings.Join(parts, "/")
 }
 
 // ListOrgRepos returns every repository in an organization the token can see.
@@ -449,6 +524,11 @@ func (c *Client) doHeader(method, path string, in, out any) (http.Header, error)
 	return c.send(method, path, in, out)
 }
 
+// notFound is the forge answering 404.
+type notFound struct{ msg string }
+
+func (e *notFound) Error() string { return e.msg }
+
 // scopeError is the forge refusing a token that lacks a scope.
 type scopeError struct{ msg string }
 
@@ -496,6 +576,9 @@ func (c *Client) send(method, path string, in, out any) (http.Header, error) {
 		}
 		if resp.StatusCode == http.StatusForbidden && strings.Contains(e.Message, "required scope") {
 			return nil, &scopeError{e.Message}
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, &notFound{e.Message}
 		}
 		return nil, fmt.Errorf("%s", e.Message)
 	}

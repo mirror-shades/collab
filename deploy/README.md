@@ -80,8 +80,9 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now collab-server
 ```
 
-Caddy is already configured to send `/api/join`, `/api/refresh` and
-`/api/assets/*` to it.
+Caddy is already configured to send `/api/join`, `/api/refresh`,
+`/api/assets/*` and `/api/games/*` to it (`update-server.sh` keeps
+`/etc/caddy/Caddyfile` in step with `deploy/Caddyfile`).
 
 ### Art generation (Pixel Lab)
 

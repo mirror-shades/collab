@@ -588,12 +588,7 @@ func godotSetting(dir, key string) string {
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), key+"="); ok {
-			return strings.Trim(v, `"`)
-		}
-	}
-	return ""
+	return godotValue(b, key)
 }
 
 // samePath reports whether a and b are the same folder (ignoring case,
