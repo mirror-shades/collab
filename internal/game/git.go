@@ -1,6 +1,7 @@
 package game
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"net/url"
@@ -153,6 +154,43 @@ func SetIdentity(dir, name, email string) error {
 	return GitRun(dir, "config", "--local", "user.email", email)
 }
 
+// LFSReady reports whether Git LFS is installed and switched on for this
+// person's git. Git for Windows comes with it on; git-lfs from Homebrew or a
+// Linux package manager needs `git lfs install` once, which this runs. Without
+// LFS, git quietly commits art as plain files, and downloads get small text
+// pointers instead of the art.
+func LFSReady() bool {
+	if _, err := GitOut("", "lfs", "version"); err != nil {
+		return false
+	}
+	if out, _ := GitOut("", "config", "--get", "filter.lfs.process"); out != "" {
+		return true
+	}
+	return GitRun("", "lfs", "install", "--skip-repo") == nil
+}
+
+// VerifyLocks makes pushes from dir check the server's LFS locks first, so a
+// change to art someone else has locked is stopped before it uploads (and
+// git-lfs stops suggesting it on every push). Without an origin it does
+// nothing.
+func VerifyLocks(dir string) error {
+	remote := RemoteURL(dir)
+	if remote == "" {
+		return nil
+	}
+	return GitRun(dir, "config", "--local", "lfs."+LFSEndpoint(remote)+".locksverify", "true")
+}
+
+// LFSEndpoint is where git-lfs talks to the server for a remote: the clone
+// URL with .git, then /info/lfs.
+func LFSEndpoint(remote string) string {
+	remote = strings.TrimRight(remote, "/")
+	if !strings.HasSuffix(remote, ".git") {
+		remote += ".git"
+	}
+	return remote + "/info/lfs"
+}
+
 // ForgetCredentials removes the forge login that ConfigureCredentials
 // stored, leaving git's settings and every other login alone.
 func ForgetCredentials(forgeURL, username string) error {
@@ -299,4 +337,52 @@ func libsecretHelper() string {
 		}
 	}
 	return ""
+}
+
+// GitStream runs a git command and hands each progress line it writes to
+// line as it comes (git and git-lfs redraw a progress line with \r, so each
+// redraw counts as a line). git-lfs is told to show progress even though
+// no terminal is watching. On failure the error carries git's last lines.
+func GitStream(dir string, line func(string), args ...string) error {
+	cmd := Quiet(exec.Command("git", args...))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_LFS_FORCE_PROGRESS=1")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	var last []string
+	r := bufio.NewReader(stderr)
+	var cur []byte
+	flush := func() {
+		if s := strings.TrimSpace(string(cur)); s != "" {
+			line(s)
+			if last = append(last, s); len(last) > 4 {
+				last = last[1:]
+			}
+		}
+		cur = cur[:0]
+	}
+	for {
+		b, err := r.ReadByte()
+		if err != nil {
+			flush()
+			break
+		}
+		if b == '\r' || b == '\n' {
+			flush()
+			continue
+		}
+		cur = append(cur, b)
+	}
+	if err := cmd.Wait(); err != nil {
+		if len(last) > 0 {
+			return fmt.Errorf("%s", strings.Join(last, "\n"))
+		}
+		return err
+	}
+	return nil
 }

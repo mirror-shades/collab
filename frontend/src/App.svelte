@@ -5,10 +5,11 @@
   import Setup from './Setup.svelte'
   import Projects from './Projects.svelte'
   import NewGame from './NewGame.svelte'
+  import AddGame from './AddGame.svelte'
   import Project from './Project.svelte'
   import Profile from './Profile.svelte'
 
-  // screens: loading, join, setup, projects, newgame, project. Joining comes first:
+  // screens: loading, join, setup, projects, newgame, addgame, project. Joining comes first:
   // without an account on the studio server nothing else works.
   let screen = $state('loading')
   let error = $state('')
@@ -78,7 +79,7 @@
   }
 
   // Setup is reachable from the menu once you have joined
-  const canSetup = $derived(['projects', 'project', 'newgame', 'profile'].includes(screen))
+  const canSetup = $derived(['projects', 'project', 'newgame', 'addgame', 'profile'].includes(screen))
 
   function openSetup() {
     closeMenu()
@@ -182,9 +183,11 @@
     onDone={() => ((inviteCode = ''), (screen = 'projects'))}
   />
 {:else if screen === 'projects'}
-  <Projects onOpen={() => (screen = 'project')} onNew={() => (screen = 'newgame')} />
+  <Projects onOpen={() => (screen = 'project')} onNew={() => (screen = 'newgame')} onAdd={() => (screen = 'addgame')} />
 {:else if screen === 'newgame'}
   <NewGame onCreated={() => (screen = 'project')} onCancel={() => (screen = 'projects')} />
+{:else if screen === 'addgame'}
+  <AddGame onAdded={() => (screen = 'project')} onCancel={() => (screen = 'projects')} />
 {:else if screen === 'project'}
   <Project onBack={() => (screen = 'projects')} />
 {:else if screen === 'profile'}

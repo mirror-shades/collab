@@ -65,3 +65,38 @@ func TestConfigureCredentialsRejectsLineBreaks(t *testing.T) {
 		}
 	}
 }
+
+func TestLFSEndpoint(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://git.example.com/studio/pong.git":  "https://git.example.com/studio/pong.git/info/lfs",
+		"https://git.example.com/studio/pong":      "https://git.example.com/studio/pong.git/info/lfs",
+		"https://git.example.com/studio/pong.git/": "https://git.example.com/studio/pong.git/info/lfs",
+	} {
+		if got := LFSEndpoint(in); got != want {
+			t.Errorf("LFSEndpoint(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestVerifyLocks(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	if err := GitRun(dir, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyLocks(dir); err != nil { // no origin: nothing to do
+		t.Fatal(err)
+	}
+	if err := GitRun(dir, "remote", "add", "origin", "https://git.example.com/studio/pong.git"); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyLocks(dir); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := GitOut(dir, "config", "--local", "lfs.https://git.example.com/studio/pong.git/info/lfs.locksverify")
+	if out != "true" {
+		t.Errorf("locksverify = %q", out)
+	}
+}

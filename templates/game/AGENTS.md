@@ -363,7 +363,8 @@ You edit `.tscn` and `.tres` as text, so:
 ## Assets
 
 - Binary assets (images, audio, models, fonts) go through Git LFS; see
-  `.gitattributes`. If it's a new type, add a pattern there first.
+  `.gitattributes`. If it's a new type, add a pattern there first, written
+  the same way as the others so it matches any case (`*.[xX][yY][zZ]`).
 - Before editing an existing binary asset, lock it:
   `git lfs lock <path>`. Unlock (`git lfs unlock <path>`) once it's committed.
   If someone else holds the lock, don't work around it. Tell the person who

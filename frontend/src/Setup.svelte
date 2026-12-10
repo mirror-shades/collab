@@ -12,8 +12,9 @@
   let error = $state('')
   let saving = $state(false)
   let name = $state('')
-  let needs = $state(null) // { git } once checked
+  let needs = $state(null) // { git, lfs } once checked
   let gitMsg = $state('')
+  let lfsMsg = $state('')
   let hadShortcut = $state(true)
   let shortcut = $state(true)
   let joined = $state(true)
@@ -22,6 +23,15 @@
   async function checkNeeds() {
     needs = await api().Requirements()
     if (!needs.git) gitMsg = ''
+    if (!needs.lfs) lfsMsg = ''
+  }
+
+  async function installLFS() {
+    try {
+      lfsMsg = await api().InstallLFS()
+    } catch (e) {
+      lfsMsg = errText(e)
+    }
   }
 
   async function installGit() {
@@ -60,6 +70,7 @@
     saving = true
     try {
       if (needs?.git) throw new Error('Install Git first (the button above).')
+      if (needs?.lfs) throw new Error('Install Git LFS first (the button above).')
       if (!joined) {
         if (!name.trim()) throw new Error('Type your name.')
         try {
@@ -99,6 +110,15 @@
           <button class="btn" onclick={checkNeeds}>Check again</button>
         </div>
         {#if gitMsg}<p class="hint">{gitMsg}</p>{/if}
+      </div>
+    {:else if needs?.lfs}
+      <div class="need">
+        <p>Git LFS is missing. collab needs it to share the game's art, sounds and models.</p>
+        <div class="row">
+          <button class="btn primary" onclick={installLFS}>Install Git LFS</button>
+          <button class="btn" onclick={checkNeeds}>Check again</button>
+        </div>
+        {#if lfsMsg}<p class="hint">{lfsMsg}</p>{/if}
       </div>
     {/if}
 

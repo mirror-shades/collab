@@ -58,8 +58,8 @@ The exe has no console window and carries its own icon
 `go build` does not work for the app: Wails needs its build tags, which
 `build.go` passes, and it builds the window first.
 Send that one file to friends: on first run, Setup asks their name, checks
-for Git (and installs it with winget if missing), and offers a desktop
-shortcut.
+for Git and Git LFS (and installs them with winget, Homebrew or the package
+manager if missing), and offers a desktop shortcut.
 
 ### Releases
 
@@ -135,6 +135,7 @@ window:
 |---|---|
 | Projects: a game on the server | download it and open it |
 | Projects: + Start a new game | create it on the server with the templates |
+| Projects: Add a game | copy a Godot game from this computer to the server, with the templates |
 | PLAY | run the game (downloads Godot 4.7.2, the pinned version, the first time) |
 | + New (task list) | add an idea to the board |
 | BUILD | open the assistant in the game folder, on the selected task |
@@ -179,15 +180,25 @@ offline machine) tasks fall back to a local `tasks.json`.
     the studio's development server.
     Without an invite the app cannot be used.
   - **Setup**: the assistant (Claude Code, Codex, OpenCode or your own
-    command) and a dev folder; installs Git if missing; desktop shortcut.
+    command) and a dev folder; installs Git and Git LFS if missing;
+    desktop shortcut.
   - **Projects**: every game on the studio server (click one that is not
     downloaded yet to download it). "Start a new game" creates the
-    repository on the server with the templates as its first commit. The
+    repository on the server with the templates as its first commit. "Add a
+    game" brings in a Godot game someone already has (`addgame.go`): a copy
+    goes into the dev folder and up to the server, and the original folder
+    is left alone, history and all. What the game's own ignore rules and the
+    studio's leave out stays behind, as does any big folder the person
+    unticks. The game's `.gitignore` and `.gitattributes` gain the studio's
+    lines rather than being replaced, and any assistant rules it had move
+    into `GAME.md` under collab's `AGENTS.md`. If the upload stops partway,
+    adding it again carries on. The
     invite is to the server, not to one game: join once, see everything.
 - The gear in the top right corner can reset the app data on this computer
   (account, settings, tasks and the saved git login) for testing the join
   from scratch. Game folders and the downloaded Godot are kept.
-  - **Project**: PLAY runs the game in Godot (downloading it if needed).
+  - **Project**: PLAY runs the game in Godot (downloading it if needed),
+    and says so when the game was saved with another Godot version.
     BUILD opens the assistant in the game folder on the selected task, and
     installs the assistant the first time if it is missing. In a task,
     Assign me / Remove me puts you on it or takes you off; several people

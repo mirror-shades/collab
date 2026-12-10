@@ -408,7 +408,7 @@ func (a *App) OpenProject(dir string) error {
 	}
 	// a studio game downloaded before the app set this, like pong
 	if r := game.RemoteURL(dir); r != "" && game.SameHost(r, a.snapshot().ForgeURL) {
-		if err := a.studioIdentity(dir); err != nil {
+		if err := a.studioSettings(dir); err != nil {
 			return err
 		}
 	}
@@ -515,6 +515,9 @@ func (a *App) Download(cloneURL string) (Project, error) {
 	}
 	dir := filepath.Join(cfg.DevDir, repo)
 	if !game.IsRepo(dir) {
+		if err := needLFS(); err != nil {
+			return Project{}, err
+		}
 		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 			return Project{}, fmt.Errorf("%s already exists and is not this game", dir)
 		}
@@ -522,7 +525,7 @@ func (a *App) Download(cloneURL string) (Project, error) {
 			return Project{}, fmt.Errorf("could not download the game: %v", err)
 		}
 	}
-	if err := a.studioIdentity(dir); err != nil {
+	if err := a.studioSettings(dir); err != nil {
 		return Project{}, err
 	}
 	return a.opened(dir, cloneURL)
@@ -657,6 +660,9 @@ func (a *App) Play() (string, error) {
 	}
 	if err := game.PlayDetached(godot, cfg.GameDir); err != nil {
 		return "", err
+	}
+	if note := game.EngineNote(cfg.GameDir); note != "" {
+		return "Game started. " + note, nil
 	}
 	return "Game started.", nil
 }

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"crypto/sha512"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -319,5 +320,30 @@ func TestUnzipAppKeepsInternalSymlinks(t *testing.T) {
 	b, err = os.ReadFile(filepath.Join(dest, filepath.FromSlash(fw), "Resources", "Info.plist"))
 	if err != nil || string(b) != "plist" {
 		t.Errorf("Info.plist through its symlinks = %q, %v", b, err)
+	}
+}
+
+func TestEngineNote(t *testing.T) {
+	pinned := GodotVersion[:strings.LastIndex(GodotVersion, ".")]
+	major, minor, _ := majorMinor(pinned)
+	for features, want := range map[string]string{
+		`PackedStringArray("` + pinned + `", "Forward Plus")`:                 "",
+		fmt.Sprintf(`PackedStringArray("%d.%d", "Mobile")`, major, minor-1):   "made with Godot",
+		fmt.Sprintf(`PackedStringArray("%d.%d")`, major, minor+1):             "newer than",
+		fmt.Sprintf(`PackedStringArray("Forward Plus", "%d.%d")`, major+1, 0): "newer than",
+		`PackedStringArray("Forward Plus")`:                                   "",
+	} {
+		dir := t.TempDir()
+		text := "config_version=5\n\n[application]\n\nconfig/name=\"x\"\nconfig/features=" + features + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "project.godot"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := EngineNote(dir)
+		if want == "" && got != "" || want != "" && !strings.Contains(got, want) {
+			t.Errorf("%s: note %q, want %q", features, got, want)
+		}
+	}
+	if EngineNote(t.TempDir()) != "" {
+		t.Error("no project.godot, no note")
 	}
 }

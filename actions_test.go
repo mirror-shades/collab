@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"collab/internal/config"
@@ -43,7 +44,14 @@ func fakeStudio(t *testing.T) (forgeURL, bareDir string) {
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]string{"name": body.Name, "clone_url": bare})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/orgs/studio/repos":
-			w.Write([]byte(`[]`))
+			repos := []map[string]string{}
+			if page := r.URL.Query().Get("page"); page == "" || page == "1" {
+				matches, _ := filepath.Glob(filepath.Join(bareDir, "*.git"))
+				for _, m := range matches {
+					repos = append(repos, map[string]string{"name": strings.TrimSuffix(filepath.Base(m), ".git"), "clone_url": m})
+				}
+			}
+			json.NewEncoder(w).Encode(repos)
 		default:
 			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
 		}

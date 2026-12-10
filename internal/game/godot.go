@@ -108,6 +108,63 @@ func versionMatches(out string) bool {
 	return false
 }
 
+// ProjectEngine is the Godot version, major.minor ("4.6"), that the project
+// in dir was last saved with: the version in config/features of its
+// project.godot. "" when it doesn't say.
+func ProjectEngine(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "project.godot"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		v, ok := strings.CutPrefix(strings.TrimSpace(line), "config/features=")
+		if !ok {
+			continue
+		}
+		for _, f := range strings.Split(v, ",") {
+			f = strings.Trim(strings.TrimSpace(f), `PackedStringArray()"`)
+			if major, minor, ok := majorMinor(f); ok {
+				return fmt.Sprintf("%d.%d", major, minor)
+			}
+		}
+	}
+	return ""
+}
+
+// majorMinor reads "4.6" (and only that shape) as 4 and 6.
+func majorMinor(v string) (major, minor int, ok bool) {
+	a, b, found := strings.Cut(v, ".")
+	if !found {
+		return 0, 0, false
+	}
+	if _, err := fmt.Sscanf(a+" "+b, "%d %d", &major, &minor); err != nil {
+		return 0, 0, false
+	}
+	return major, minor, fmt.Sprintf("%d.%d", major, minor) == v
+}
+
+// EngineNote says what running the game in dir with GodotVersion will do
+// when the project was saved with another Godot: an older one gets some of
+// its files updated (changes the person will see as work to submit), a
+// newer one may not run right. "" when the versions match or it can't tell.
+func EngineNote(dir string) string {
+	have := ProjectEngine(dir)
+	hMajor, hMinor, ok := majorMinor(have)
+	if !ok {
+		return ""
+	}
+	pMajor, pMinor, _ := majorMinor(GodotVersion[:strings.LastIndex(GodotVersion, ".")])
+	switch {
+	case hMajor < pMajor || hMajor == pMajor && hMinor < pMinor:
+		return fmt.Sprintf("This game was made with Godot %s and collab runs %s, so Godot may update some of its files. "+
+			"Those updates show up as changes: let your assistant commit them with your next task.", have, GodotVersion)
+	case hMajor > pMajor || hMinor > pMinor:
+		return fmt.Sprintf("This game was saved with Godot %s, newer than collab's %s, so parts of it may not work. "+
+			"collab needs updating to run it properly.", have, GodotVersion)
+	}
+	return ""
+}
+
 // PlayDetached starts the game in its own window.
 func PlayDetached(godot, dir string) error {
 	cmd := Quiet(exec.Command(godot, "--path", dir))

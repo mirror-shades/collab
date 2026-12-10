@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // Game is the templates/game folder: the assistant rules (AGENTS.md, with
@@ -45,17 +47,31 @@ func Refresh(dir string) (wrote []string, err error) {
 	return wrote, nil
 }
 
+// Merged are the git settings. A game that already has its own keeps them,
+// and gets the template's lines it lacks added at the end: without them its
+// art would skip LFS, or its editor caches would be uploaded.
+var Merged = []string{".gitignore", ".gitattributes"}
+
 // Copy writes each template into dir unless a file of that name is already
-// there. It reports which ones it wrote.
+// there; the git settings (Merged) that are already there get the
+// template's missing lines instead. It reports which files it wrote or
+// changed.
 func Copy(dir string) (wrote []string, err error) {
 	for _, name := range Files {
 		dest := filepath.Join(dir, name)
-		if _, err := os.Stat(dest); err == nil {
-			continue
-		}
 		b, err := Game.ReadFile("game/" + name)
 		if err != nil {
 			return wrote, fmt.Errorf("missing template %s: %v", name, err)
+		}
+		if have, err := os.ReadFile(dest); err == nil {
+			if !slices.Contains(Merged, name) {
+				continue
+			}
+			merged, changed := merge(have, b)
+			if !changed {
+				continue
+			}
+			b = merged
 		}
 		if err := os.WriteFile(dest, b, 0o644); err != nil {
 			return wrote, fmt.Errorf("could not write %s: %v", name, err)
@@ -63,4 +79,55 @@ func Copy(dir string) (wrote []string, err error) {
 		wrote = append(wrote, name)
 	}
 	return wrote, nil
+}
+
+// mergeHeader starts the lines merge adds.
+const mergeHeader = "# Added by collab: the studio's settings this game did not have yet"
+
+// merge adds to have the rule lines of want that have lacks (spacing aside),
+// each group under its comment from want, after a header. Comments and blank
+// lines alone never count as missing. It reports whether anything was added.
+func merge(have, want []byte) ([]byte, bool) {
+	key := func(line string) string { return strings.Join(strings.Fields(line), " ") }
+	rule := func(k string) bool { return k != "" && !strings.HasPrefix(k, "#") }
+
+	present := map[string]bool{}
+	for _, line := range strings.Split(string(have), "\n") {
+		if k := key(line); rule(k) {
+			present[k] = true
+		}
+	}
+
+	var added []string
+	var comments []string // the comment over the rules being read
+	for _, line := range strings.Split(string(want), "\n") {
+		k := key(line)
+		switch {
+		case k == "":
+			comments = nil
+		case !rule(k):
+			comments = append(comments, line)
+		case !present[k]:
+			if comments != nil {
+				added = append(added, "")
+				added = append(added, comments...)
+				comments = nil
+			}
+			added = append(added, line)
+			present[k] = true
+		}
+	}
+	if len(added) == 0 {
+		return have, false
+	}
+
+	out := string(have) // kept byte for byte
+	if strings.TrimSpace(out) != "" {
+		if !strings.HasSuffix(out, "\n") {
+			out += "\n"
+		}
+		out += "\n"
+	}
+	out += mergeHeader + "\n" + strings.TrimLeft(strings.Join(added, "\n"), "\n") + "\n"
+	return []byte(out), true
 }

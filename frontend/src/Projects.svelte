@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { api, errText } from './api.js'
 
-  let { onOpen, onNew } = $props()
+  let { onOpen, onNew, onAdd } = $props()
 
   let lib = $state({ games: [], joined: false, server: '', problem: '' })
   let devDir = $state('')
@@ -46,6 +46,7 @@
 
 <div class="screen">
   <header>
+    <button class="btn" onclick={onAdd} title="Bring in a Godot game you already have">Add a game</button>
     <button class="btn primary" onclick={onNew}>
       <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="2" /></svg>
       New game
@@ -89,6 +90,7 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    gap: 2px;
     /* the menu button from App sits in the last 72px */
     padding: 0 72px 0 24px;
     border-bottom: 1px solid var(--line);

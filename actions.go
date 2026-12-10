@@ -21,13 +21,27 @@ import (
 // Needs lists programs the app depends on that are missing.
 type Needs struct {
 	Git bool `json:"git"` // git is not installed
+	LFS bool `json:"lfs"` // git is, but Git LFS (which carries the art) is not
 }
 
-// Requirements checks for git (Godot and the assistant install themselves).
+// Requirements checks for git and Git LFS (Godot and the assistant install
+// themselves), switching LFS on if it is installed but not yet on.
 func (a *App) Requirements() Needs {
 	// a program installed while the app is open is not on its PATH yet
 	os.Setenv("PATH", game.PathWithExtras())
-	return Needs{Git: !game.Installed("git")}
+	if !game.Installed("git") {
+		return Needs{Git: true}
+	}
+	return Needs{LFS: !game.LFSReady()}
+}
+
+// needLFS refuses to download or upload a game without Git LFS: git would
+// upload its art as plain files, or download pointers instead of the art.
+func needLFS() error {
+	if !game.LFSReady() {
+		return fmt.Errorf("Git LFS is missing: open Setup (the menu in the top right corner) to install it")
+	}
+	return nil
 }
 
 // InstallGit gets git onto this computer the usual way for its system: winget
@@ -50,17 +64,9 @@ func (a *App) InstallGit() (string, error) {
 			return "macOS is asking to install its command line tools, which include Git. When they finish, press Check again.", nil
 		}
 	default:
-		for _, pm := range []struct{ bin, cmd string }{
-			{"apt-get", "sudo apt-get install -y git"},
-			{"dnf", "sudo dnf install -y git"},
-			{"pacman", "sudo pacman -S --needed --noconfirm git"},
-			{"zypper", "sudo zypper install -y git"},
-			{"apk", "sudo apk add git"},
-		} {
-			if game.Installed(pm.bin) {
-				line = pm.cmd + " && echo && echo '" + done + "'"
-				break
-			}
+		// git-lfs too: Linux packages leave it out of git
+		if cmd := linuxInstall("git git-lfs"); cmd != "" {
+			line = cmd + " && git lfs install && echo && echo '" + done + "'"
 		}
 	}
 	if line == "" {
@@ -80,6 +86,58 @@ func (a *App) InstallGit() (string, error) {
 	return "Installing Git in a new window. When it says it is done, press Check again.", nil
 }
 
+// InstallLFS gets Git LFS onto a computer whose git came without it (Apple's
+// command line tools, most Linux packages, some Windows installs), the same
+// way InstallGit gets git: winget, Homebrew or the package manager in a
+// window, else the download page.
+func (a *App) InstallLFS() (string, error) {
+	const done = "Git LFS is installed. You can close this window and press Check again in collab."
+	var line string
+	switch runtime.GOOS {
+	case "windows":
+		if game.Installed("winget") {
+			line = "winget install --id GitHub.GitLFS -e --source winget --accept-package-agreements --accept-source-agreements" +
+				" && echo. && echo " + done
+		}
+	case "darwin":
+		if game.Installed("brew") {
+			line = "brew install git-lfs && git lfs install && echo && echo '" + done + "'"
+		}
+	default:
+		if cmd := linuxInstall("git-lfs"); cmd != "" {
+			line = cmd + " && git lfs install && echo && echo '" + done + "'"
+		}
+	}
+	if line == "" {
+		if a.ctx != nil {
+			wruntime.BrowserOpenURL(a.ctx, "https://git-lfs.com")
+		}
+		return "Opened the Git LFS download page. Install it, then press Check again.", nil
+	}
+	home, _ := os.UserHomeDir()
+	if err := openTerminal(home, line, os.Environ()); err != nil {
+		return "", err
+	}
+	return "Installing Git LFS in a new window. When it says it is done, press Check again.", nil
+}
+
+// linuxInstall is the command that installs packages (space-separated) with
+// whichever package manager this Linux has, or "" without a known one.
+func linuxInstall(packages string) string {
+	for _, pm := range []struct{ bin, cmd string }{
+		{"apt-get", "sudo apt-get install -y "},
+		{"dnf", "sudo dnf install -y "},
+		{"pacman", "sudo pacman -S --needed --noconfirm "},
+		{"zypper", "sudo zypper install -y "},
+		{"apk", "sudo apk add "},
+	} {
+		if game.Installed(pm.bin) {
+			return pm.cmd + packages
+		}
+	}
+	return ""
+}
+
 // ---- starting a new game ----
 
 // NewGame starts a new game on the studio server: a repository everyone
@@ -97,6 +155,9 @@ func (a *App) NewGame(name, description, kind string) (Project, error) {
 	}
 	if cfg.DevDir == "" {
 		return Project{}, fmt.Errorf("finish setup first")
+	}
+	if err := needLFS(); err != nil {
+		return Project{}, err
 	}
 	folder := folderName(name)
 	if folder == "" {
@@ -122,7 +183,7 @@ func (a *App) NewGame(name, description, kind string) (Project, error) {
 	if err := game.GitRun(cfg.DevDir, "clone", repo.CloneURL, dir); err != nil {
 		return Project{}, fmt.Errorf("created the game, but could not download it: %v", err)
 	}
-	if err := a.studioIdentity(dir); err != nil {
+	if err := a.studioSettings(dir); err != nil {
 		return Project{}, err
 	}
 	if _, err := templates.Copy(dir); err != nil {
@@ -206,10 +267,14 @@ const godot3D = `
 renderer/rendering_method="forward_plus"
 `
 
-// studioIdentity makes commits in a studio game folder, by the app or the
-// assistant, show the person's studio name and account, not whatever git
-// is set to globally on this computer.
-func (a *App) studioIdentity(dir string) error {
+// studioSettings sets up git in a studio game folder. Commits there, by the
+// app or the assistant, show the person's studio name and account, not
+// whatever git is set to globally on this computer; and pushes check the
+// server's art locks first.
+func (a *App) studioSettings(dir string) error {
+	if err := game.VerifyLocks(dir); err != nil {
+		return fmt.Errorf("could not switch on lock checks in %s: %v", dir, err)
+	}
 	cfg := a.snapshot()
 	if cfg.ForgeUser == "" {
 		return nil

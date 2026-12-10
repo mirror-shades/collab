@@ -5,11 +5,25 @@
 # exported builds
 /build/
 /export/
+*.apk
+*.aab
+*.idsig
+*.pck
 
 # OS noise
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# editor and tool leftovers
+*.blend1
+*.tmp
+*~
+*.orig
+.vscode/
+.idea/
+__pycache__/
+*.pyc
 
 # launcher scratch (task brief for the assistant)
 /.collab/
