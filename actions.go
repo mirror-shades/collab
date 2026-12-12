@@ -403,6 +403,24 @@ func suggestSubmit(branch string, subjects []string) (title, body string) {
 // It leaves the task board alone; the assistant closes a task when its
 // work is finished.
 func (a *App) Submit(title, body string) (string, error) {
+	msg, _, err := a.submit(title, body)
+	return msg, err
+}
+
+// submit is Submit, also saying whether the work was merged: false with no
+// error means it was sent but waits for review.
+func (a *App) submit(title, body string) (string, bool, error) {
+	msg, err := a.send(title, body)
+	if err != nil {
+		return "", false, err
+	}
+	return msg, !strings.HasPrefix(msg, sentUnmerged), nil
+}
+
+// sentUnmerged starts Submit's message when the merge failed.
+const sentUnmerged = "Sent, but"
+
+func (a *App) send(title, body string) (string, error) {
 	st := a.SubmitState()
 	if !st.Can {
 		return "", fmt.Errorf("%s", st.Reason)
@@ -431,7 +449,7 @@ func (a *App) Submit(title, body string) (string, error) {
 		return "", fmt.Errorf("could not open the review: %v", err)
 	}
 	if err := client.MergePR(owner, repo, pr.Index); err != nil {
-		return fmt.Sprintf("Sent, but it could not be merged automatically (%v). It is waiting for review: %s", err, pr.URL), nil
+		return fmt.Sprintf(sentUnmerged+" it could not be merged automatically (%v). It is waiting for review: %s", err, pr.URL), nil
 	}
 
 	msg := "Sent and merged into the game."

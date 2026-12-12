@@ -36,8 +36,23 @@ type App struct {
 
 	mu  sync.Mutex
 	cfg *config.Config // nil until first used; guarded by mu
+	// cfgTime is the config file's time when cfg was read or last saved,
+	// so a change another process saved (a `collab` command the assistant
+	// ran, or the window) is read again. fromDisk is false for a cfg set
+	// by hand (tests), which is then never read again. Guarded by mu.
+	cfgTime  time.Time
+	fromDisk bool
+
+	// pinned is set for a `collab` command (agentcmd.go): it works on
+	// pinGame, the game the assistant is in, whatever the window has
+	// open, and saving the config keeps the window's open game (disk).
+	pinned  bool
+	pinGame string
+	disk    struct{ GameDir, RepoURL, TaskID string }
 
 	refreshMu sync.Mutex // one token refresh at a time; taken before mu
+
+	say func(line string) // progress for a `collab` command; the window hears events instead
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -83,19 +98,47 @@ func (a *App) refreshToken(old string) (string, error) {
 	return resp.Token, nil
 }
 
-// loaded is the shared config, read from disk on first use. a.mu must be
-// held.
+// loaded is the shared config, read from disk on first use and again
+// whenever another process has saved it since. Each process keeps its own
+// open game. a.mu must be held.
 func (a *App) loaded() *config.Config {
-	if a.cfg == nil {
-		if cfg, err := config.Load(); err == nil {
-			game.SyncRepo(cfg)
-			a.cfg = cfg
+	if a.cfg != nil && (!a.fromDisk || a.cfgTime.Equal(configTime())) {
+		return a.cfg
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		if a.cfg == nil {
+			a.cfg = &config.Config{}
 		}
+		return a.cfg
 	}
-	if a.cfg == nil {
-		a.cfg = &config.Config{}
+	a.cfgTime, a.fromDisk = configTime(), true
+	a.disk.GameDir, a.disk.RepoURL, a.disk.TaskID = cfg.GameDir, cfg.RepoURL, cfg.TaskID
+	switch {
+	case a.pinned:
+		cfg.GameDir = a.pinGame
+		game.SyncRepo(cfg)
+	case a.cfg != nil && a.cfg.GameDir == cfg.GameDir && a.cfg.ForgeURL == cfg.ForgeURL:
+		cfg.RepoURL = a.cfg.RepoURL // already worked out; spare asking git
+	default:
+		game.SyncRepo(cfg)
 	}
-	return a.cfg
+	a.cfg = cfg
+	return cfg
+}
+
+// configTime is when the config file last changed; zero when it can't be
+// read.
+func configTime() time.Time {
+	p, err := config.Path()
+	if err != nil {
+		return time.Time{}
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime()
 }
 
 // snapshot returns a copy of the config, safe to read and pass around
@@ -114,7 +157,18 @@ func (a *App) change(fn func(cfg *config.Config)) error {
 	defer a.mu.Unlock()
 	cfg := a.loaded()
 	fn(cfg)
-	return cfg.Save()
+	save := cfg
+	if a.pinned {
+		// a command works on its own game; the window's stays open
+		c := *cfg
+		c.GameDir, c.RepoURL, c.TaskID = a.disk.GameDir, a.disk.RepoURL, a.disk.TaskID
+		save = &c
+	}
+	if err := save.Save(); err != nil {
+		return err
+	}
+	a.cfgTime, a.fromDisk = configTime(), true
+	return nil
 }
 
 // personName is who the person is on the task board.

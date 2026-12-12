@@ -242,6 +242,9 @@ func (a *App) progress(line string) {
 	if a.ctx != nil {
 		wruntime.EventsEmit(a.ctx, addProgress, line)
 	}
+	if a.say != nil {
+		a.say(line)
+	}
 }
 
 // gameSource checks that dir is a Godot game not yet in the studio and

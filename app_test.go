@@ -77,6 +77,14 @@ func fakeBoard(t *testing.T) (forgeURL string) {
 				json.NewEncoder(w).Encode(i)
 			case sub == "" && r.Method == http.MethodPatch:
 				for k, v := range body {
+					if k == "assignees" {
+						// sent as logins, read back as users
+						users := []map[string]string{}
+						for _, l := range v.([]any) {
+							users = append(users, map[string]string{"login": l.(string)})
+						}
+						v = users
+					}
 					i[k] = v
 				}
 				json.NewEncoder(w).Encode(i)

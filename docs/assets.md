@@ -1,9 +1,11 @@
 # Generated assets (Pixel Lab) — draft
 
 Status: built: server (`internal/pixellab`, `internal/server/assets.go`,
-`collab-assets report`), app (`assetcmd.go`, `internal/art`) and house
-rules (AGENTS.md "Making art", GAME.md "Art style"). Not yet tried
-against the live Pixel Lab API. The Assets panel under "Later" is not built.
+`collab-assets report`), app (`assetcmd.go`, `internal/art`), the Assets
+tab (`artapp.go`, `frontend/src/Assets.svelte`), the shared library
+(`internal/server/library.go`, `libraryapp.go`, `librarycmd.go`) and
+house rules (AGENTS.md "Making art", GAME.md "Art style"). Not yet tried
+against the live Pixel Lab API.
 
 Decided (2026-12-09): one studio Pixel Lab token, held by collab-server.
 Friends never get or enter a Pixel Lab token.
@@ -218,11 +220,32 @@ uses these values, so art from different friends matches.
 - If `asset` says the studio is out of credits or art is off, tell the person in
   one sentence and carry on with placeholder art.
 
+## Shared library
+
+The Assets tab also has the studio's shared library: art and sound one
+game shared, which anyone can add to another game.
+
+- **Server** (`internal/server/library.go`): files in
+  `data/library/<id>/` with an `item.json`; always on, since it only
+  stores files. Routes `/api/library`: `GET` lists (metadata plus a small
+  preview picture), `GET /{id}` one entry with its files, `POST` shares,
+  `DELETE /{id}` removes. The same forge-token member check as `/api/assets`
+  guards them; only the member who shared an entry can remove it.
+- **App** (`libraryapp.go`, `internal/art/library.go`): the window's
+  methods (`LibraryList`, `LibraryShow`, `LibraryAdd`, `LibraryPublish`,
+  `LibraryRemove`) and the shared helpers both the window and the
+  assistant use.
+- **Assistant** (`librarycmd.go`): `asset library list [--kind K]
+  [--search "words"]`, `show <id>`, `add <id> <folder> [name]
+  [--replace]`, `publish <draft> [--name N]`, `remove <id>`. `asset
+  drafts` lists this game's drafts; `publish` shares one.
+- **Window**: the Assets tab's "Studio library" mode: a grid with
+  previews, one entry's files, Add to the game, and Remove; a ready draft
+  has "Share with the studio".
+
 ## Later
 
-- **Assets panel** in `Project.svelte`: grid of `assets/generated/*`,
-  preview animations, "make another like this", today's spend. Uses the
-  same Go functions as the CLI via Wails bindings.
+- **Today's spend** in the Assets tab (the ledger is admin-only for now).
 - **Character animations by name** (`asset animate --character knight
   walk`) using Pixel Lab's stored character instead of a first frame.
 - Godot import helpers: generate `SpriteFrames` `.tres` from a character

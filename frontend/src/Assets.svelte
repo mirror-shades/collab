@@ -62,6 +62,102 @@
   let change = $state('') // what to change, for Edit
   let editing = $state(false)
 
+  // the studio's shared library: what other games shared
+  let mode = $state('made') // made | library
+  let library = $state([])
+  let libraryMessage = $state('')
+  let libraryLoading = $state(false)
+  let librarySelectedId = $state('')
+  let libraryItem = $state(null) // the selected entry, with its files
+  let libFolder = $state('assets/art')
+  let libName = $state('')
+  let libOverwrite = $state(false)
+  let libAdding = $state(false)
+  let publishing = $state(false)
+  let libSearch = $state('')
+  let libKind = $state('')
+
+  // the kinds the library actually holds, in the form's order
+  const libraryKindList = $derived(KINDS.map((k) => k.id).filter((id) => library.some((i) => i.kind === id)))
+  const shownLibrary = $derived(
+    library.filter((it) => {
+      if (libKind && it.kind !== libKind) return false
+      const q = libSearch.trim().toLowerCase()
+      if (!q) return true
+      return [it.name, it.description, it.by, it.game].some((s) => (s ?? '').toLowerCase().includes(q))
+    })
+  )
+
+  const kindFolder = (k) => KINDS.find((x) => x.id === k)?.folder ?? 'assets/art'
+  const fileURL = (f) =>
+    `data:${{ png: 'image/png', wav: 'audio/wav', ogg: 'audio/ogg', mp3: 'audio/mpeg' }[f.ext] ?? 'application/octet-stream'};base64,${f.data}`
+  const thumbURL = (it) => (it.thumb ? `data:image/png;base64,${it.thumb}` : '')
+
+  async function loadLibrary() {
+    libraryLoading = true
+    libraryMessage = ''
+    try {
+      library = (await api().LibraryList()) ?? []
+    } catch (e) {
+      library = []
+      libraryMessage = errText(e)
+    } finally {
+      libraryLoading = false
+    }
+  }
+
+  function showLibrary() {
+    mode = 'library'
+    selectedId = ''
+    if (!library.length) loadLibrary()
+  }
+
+  function selectLibrary(id) {
+    librarySelectedId = id
+    libraryItem = null
+    libOverwrite = false
+    const it = library.find((i) => i.id === id)
+    if (it) {
+      libFolder = kindFolder(it.kind)
+      libName = it.name
+    }
+    api()
+      .LibraryShow(id)
+      .then((i) => librarySelectedId === id && (libraryItem = i))
+      .catch((e) => (libraryMessage = errText(e)))
+  }
+
+  async function addFromLibrary() {
+    if (!libraryItem || libAdding) return
+    libAdding = true
+    libraryMessage = ''
+    try {
+      const where = await api().LibraryAdd(libraryItem.id, libFolder, libName, libOverwrite)
+      libraryMessage = `Added to the game as ${where}. Commit it with your work (or ask your assistant to hook it up).`
+      libOverwrite = false
+    } catch (e) {
+      libraryMessage = errText(e)
+    } finally {
+      libAdding = false
+    }
+  }
+
+  // share the selected draft with the studio's other games
+  async function publish() {
+    if (!selected || publishing) return
+    publishing = true
+    message = ''
+    try {
+      const it = await api().LibraryPublish(selected.id)
+      message = `Shared with the studio as ${it.name}. Other games can pick it in the library.`
+      await loadLibrary()
+    } catch (e) {
+      message = errText(e)
+    } finally {
+      publishing = false
+    }
+  }
+
   // every picture made so far, to start a character or animation from
   const allPics = $derived(
     items.flatMap((i) => (i.status === 'ready' || i.status === 'ingame' ? (i.pics ?? []).filter((p) => !p.audio).map((p) => ({ ...p, label: `${i.name} · ${p.name}` })) : []))
@@ -421,6 +517,103 @@
       </div>
     {/if}
 
+    <div class="modes" role="tablist" aria-label="Which assets">
+      <button role="tab" aria-selected={mode === 'made'} class:on={mode === 'made'} onclick={() => { mode = 'made'; selectedId = '' }}>Made in this game</button>
+      <button role="tab" aria-selected={mode === 'library'} class:on={mode === 'library'} onclick={showLibrary}>Studio library</button>
+    </div>
+
+    {#if mode === 'library'}
+      {#if libraryMessage}
+        <div class="message">
+          <p>{libraryMessage}</p>
+          <button class="close" aria-label="Dismiss" onclick={() => (libraryMessage = '')}>
+            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+        </div>
+      {/if}
+
+      {#if librarySelectedId && libraryItem}
+        <article class="detail">
+          <button class="back" onclick={() => { librarySelectedId = ''; libraryItem = null }}>← Studio library</button>
+          <h1>{libraryItem.name}</h1>
+          <p class="sub">
+            {kindLabel(libraryItem.kind)}{libraryItem.by ? ` · shared by ${libraryItem.by}` : ''}{libraryItem.game ? ` · from ${libraryItem.game}` : ''}
+          </p>
+          {#if libraryItem.description}<p class="desc">{libraryItem.description}</p>{/if}
+
+          {#if isAudio(libraryItem.kind)}
+            <div class="player">
+              {#each libraryItem.files as f (f.name)}
+                <!-- svelte-ignore a11y_media_has_caption -->
+                <audio controls src={fileURL(f)}></audio>
+                <span class="sub">{f.name}</span>
+              {/each}
+            </div>
+          {:else}
+            <div class="pics" class:many={libraryItem.files.length > 1}>
+              {#each libraryItem.files as f (f.name)}
+                <figure>
+                  <img class="pixel" src={fileURL(f)} alt={f.name} />
+                  <figcaption>{f.name}</figcaption>
+                </figure>
+              {/each}
+            </div>
+          {/if}
+
+          <section class="add">
+            <h2>Add to the game</h2>
+            <div class="row">
+              <input bind:value={libFolder} aria-label="Folder in the game" placeholder="assets/art" />
+            </div>
+            <div class="row">
+              <input bind:value={libName} aria-label="Name" placeholder="name" />
+              <button class="btn primary" onclick={addFromLibrary} disabled={libAdding || !libName.trim()}>{libAdding ? 'Adding...' : libOverwrite ? 'Replace' : 'Add'}</button>
+            </div>
+            <p class="sub">
+              Goes in as {libFolder || '(the game folder)'}/{libName || 'name'}{libraryItem.files.length > 1 ? '/' : '.' + libraryItem.files[0].name.split('.').pop()}
+              {#if /already exists/.test(libraryMessage)}
+                · <label class="check inline"><input type="checkbox" bind:checked={libOverwrite} /> Replace what's there</label>
+              {/if}
+            </p>
+          </section>
+        </article>
+      {:else}
+        <div class="filters">
+          <input bind:value={libSearch} placeholder="Search the library" aria-label="Search the library" />
+          <select bind:value={libKind} aria-label="Filter by kind">
+            <option value="">Any kind</option>
+            {#each libraryKindList as k (k)}
+              <option value={k}>{kindLabel(k)}</option>
+            {/each}
+          </select>
+        </div>
+        <div class="gallery">
+          {#each shownLibrary as it (it.id)}
+            <button class="tile" onclick={() => selectLibrary(it.id)}>
+              <span class="thumb">
+                {#if thumbURL(it)}
+                  <img class="pixel" src={thumbURL(it)} alt="" />
+                {:else if isAudio(it.kind)}
+                  <span class="note">♪</span>
+                {:else}
+                  <span class="none">!</span>
+                {/if}
+              </span>
+              <span class="tname">{it.name}</span>
+              <span class="tmeta">{kindLabel(it.kind)}{it.by ? ` · ${it.by}` : ''}</span>
+            </button>
+          {:else}
+            <p class="empty">
+              {libraryLoading
+                ? 'Reading the library...'
+                : library.length
+                  ? 'Nothing matches.'
+                  : 'The studio library is empty. Share something from an asset made here.'}
+            </p>
+          {/each}
+        </div>
+      {/if}
+    {:else}
     {#if selected}
       <article class="detail">
         <button class="back" onclick={() => (selectedId = '')}>← All assets</button>
@@ -515,6 +708,9 @@
           {#if selected.status === 'drawing'}
             <button class="btn" onclick={stop}>Stop</button>
           {/if}
+          {#if selected.status === 'ready'}
+            <button class="btn" onclick={publish} disabled={publishing}>{publishing ? 'Sharing...' : 'Share with the studio'}</button>
+          {/if}
           {#if selected.status !== 'ingame'}
             <button class="btn" onclick={discard}>{selected.addedTo?.length ? 'Remove from this list' : 'Discard'}</button>
           {/if}
@@ -549,6 +745,7 @@
         {/each}
       </div>
     {/if}
+    {/if}
   </main>
 </div>
 
@@ -582,6 +779,41 @@
     background: var(--bg);
   }
 
+  .modes {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 20px;
+  }
+
+  .modes button {
+    height: 32px;
+    padding: 0 14px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  .modes button.on {
+    background: var(--raised);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .filters {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+    max-width: 560px;
+  }
+
+  .filters input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .filters select {
+    flex: none;
+  }
+
   .player {
     display: flex;
     flex-direction: column;
@@ -596,6 +828,7 @@
 
   .note {
     color: var(--soft);
+    font-size: 30px;
   }
 
   .kinds button {

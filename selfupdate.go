@@ -64,6 +64,24 @@ func (a *App) CheckForUpdate() (UpdateInfo, error) {
 // InstallUpdate downloads the release CheckForUpdate found, puts it in
 // place of this program, starts it and closes this one.
 func (a *App) InstallUpdate() error {
+	rel, err := installUpdate()
+	if err != nil {
+		return err
+	}
+	exe, err := update.Executable()
+	if err != nil {
+		return err
+	}
+	if err := updater().Restart(exe); err != nil {
+		return fmt.Errorf("updated to %s, but could not start it: %v. Close collab and open it again", rel.Version, err)
+	}
+	wruntime.Quit(a.ctx)
+	return nil
+}
+
+// installUpdate puts the release CheckForUpdate found in place of this
+// program, without starting it, and returns it.
+func installUpdate() (*update.Release, error) {
 	updates.Lock()
 	rel := updates.rel
 	busy := updates.installing
@@ -72,10 +90,10 @@ func (a *App) InstallUpdate() error {
 	}
 	updates.Unlock()
 	if rel == nil {
-		return fmt.Errorf("there is no update to install")
+		return nil, fmt.Errorf("there is no update to install")
 	}
 	if busy {
-		return fmt.Errorf("the update is already being installed")
+		return nil, fmt.Errorf("the update is already being installed")
 	}
 	defer func() {
 		updates.Lock()
@@ -85,19 +103,14 @@ func (a *App) InstallUpdate() error {
 
 	exe, err := update.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	src := updater()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	if err := src.Install(ctx, rel, exe); err != nil {
-		return err
+	if err := updater().Install(ctx, rel, exe); err != nil {
+		return nil, err
 	}
-	if err := src.Restart(exe); err != nil {
-		return fmt.Errorf("updated to %s, but could not start it: %v. Close collab and open it again", rel.Version, err)
-	}
-	wruntime.Quit(a.ctx)
-	return nil
+	return rel, nil
 }
 
 // OpenUpdatePage opens the newer release's page in the browser, to

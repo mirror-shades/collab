@@ -60,7 +60,7 @@ type Server struct {
 	Assets *Assets
 	// Games renames, describes and archives games; nil leaves that off.
 	Games *Games
-	// Library is the catalog of free asset packs; nil when off.
+	// Library is the studio's shared asset library; nil leaves it off.
 	Library *Library
 }
 

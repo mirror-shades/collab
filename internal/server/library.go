@@ -1,16 +1,13 @@
 package server
 
 import (
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -19,429 +16,323 @@ import (
 	"time"
 )
 
-// Library is the studio's catalog of free asset packs: sprites, tiles,
-// sounds, fonts and so on, kept on the server so members can pull them
-// into a game without hunting for them or signing up anywhere. Packs are
-// added and removed by whoever runs the server (collab-server library);
-// members can only read.
+// Library is the studio's shared asset library: art and sound a member
+// shared, which anyone in the studio can put in a game. Files live under
+// Dir/<id>/, one folder per entry, next to an item.json.
 //
-// A pack is a folder under the library root with a pack.json describing
-// where it came from and its license, plus the files themselves.
+// Generation is not needed to use it: it only stores and hands back files,
+// so it runs even when Pixel Lab and fal.ai are off.
 type Library struct {
 	Auth MemberAuth
-	dir  string
+	Dir  string
 
-	mu      sync.Mutex
-	packs   map[string]*Pack
-	scanned time.Time
-
-	authMu sync.Mutex
-	seen   map[string]authHit
-	clock  func() time.Time
+	mu    sync.Mutex // publishing and removing, one at a time
+	gate  *memberGate
+	clock func() time.Time
 }
 
-// Pack is one free asset pack. Files is filled in when a single pack is
-// read; the index leaves it out and reports FileCount and Bytes instead.
-type Pack struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Author      string     `json:"author,omitempty"`
-	License     string     `json:"license,omitempty"`
-	Source      string     `json:"source,omitempty"`
-	Description string     `json:"description,omitempty"`
-	Tags        []string   `json:"tags,omitempty"`
-	Added       time.Time  `json:"added,omitempty"`
-	Files       []PackFile `json:"files,omitempty"`
-
-	FileCount int   `json:"file_count,omitempty"`
-	Bytes     int64 `json:"bytes,omitempty"`
+// LibraryFile is one file of a library entry; Data is base64 in JSON and
+// left out of list answers.
+type LibraryFile struct {
+	Name string `json:"name"`
+	Ext  string `json:"ext,omitempty"`
+	Data []byte `json:"data,omitempty"`
 }
 
-// PackFile is one file of a pack, named relative to the pack folder with
-// forward slashes.
-type PackFile struct {
-	Path string `json:"path"`
-	Size int64  `json:"size"`
+// LibraryItem is one shared asset.
+type LibraryItem struct {
+	ID          string         `json:"id"`
+	Kind        string         `json:"kind"` // image, character, animate, tileset, sound, music, voice
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Settings    map[string]any `json:"settings,omitempty"`
+	By          string         `json:"by,omitempty"`     // display name, for the picker
+	Member      string         `json:"member,omitempty"` // forge login: who may remove it
+	Game        string         `json:"game,omitempty"`   // where it was made
+	Created     time.Time      `json:"created"`
+	Files       []LibraryFile  `json:"files"`
+	// Thumb is the first picture, for the picker's grid; only in lists.
+	Thumb []byte `json:"thumb,omitempty"`
 }
 
-var packID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-
-// CheckPackID accepts lowercase ids like "kenney-platformer".
-func CheckPackID(id string) error {
-	if !packID.MatchString(id) {
-		return fmt.Errorf("the pack id %q should be lowercase letters, digits, - or _ (like kenney-platformer), at most 64", id)
-	}
-	return nil
+// libraryKinds are the kinds a game can carry (see art.Folder).
+var libraryKinds = map[string]bool{
+	"image": true, "character": true, "animate": true,
+	"tileset": true, "sound": true, "music": true, "voice": true,
 }
 
-// OpenLibrary indexes the packs under dir, which may not exist yet.
-func OpenLibrary(dir string, auth MemberAuth) (*Library, error) {
-	l := &Library{Auth: auth, dir: dir, packs: map[string]*Pack{}, seen: map[string]authHit{}, clock: time.Now}
-	if err := l.scan(); err != nil {
+// libraryExts are the file types the app can add to a game.
+var libraryExts = map[string]bool{".png": true, ".wav": true, ".ogg": true, ".mp3": true}
+
+const (
+	maxLibraryFiles = 32
+	maxThumb        = 256 << 10
+)
+
+var libraryIDPattern = regexp.MustCompile(`^\d{8}-\d{6}-[0-9a-f]{6}$`)
+var libraryFileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$`)
+var libraryNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,59}$`)
+
+// OpenLibrary prepares the shared library under dir.
+func OpenLibrary(auth MemberAuth, dir string) (*Library, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	l := &Library{Auth: auth, Dir: dir, clock: time.Now}
+	l.gate = newMemberGate(auth)
+	l.gate.clock = func() time.Time { return l.clock() }
 	return l, nil
-}
-
-// Dir is where the packs live.
-func (l *Library) Dir() string { return l.dir }
-
-// scan re-reads the pack folders, but only when the root has changed
-// since the last look, so a running server sees packs added by the
-// collab-server command without watching files.
-func (l *Library) scan() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	st, err := os.Stat(l.dir)
-	if errors.Is(err, os.ErrNotExist) {
-		l.packs, l.scanned = map[string]*Pack{}, time.Now()
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !l.scanned.IsZero() && st.ModTime().Equal(l.scanned) {
-		return nil
-	}
-	return l.scanLocked()
-}
-
-// rescan re-reads the packs now, for changes this process made itself:
-// the root's modification time may be too coarse to notice them.
-func (l *Library) rescan() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.scanLocked()
-}
-
-func (l *Library) scanLocked() error {
-	entries, err := os.ReadDir(l.dir)
-	if err != nil {
-		return err
-	}
-	packs := map[string]*Pack{}
-	for _, e := range entries {
-		if !e.IsDir() || !packID.MatchString(e.Name()) {
-			continue
-		}
-		p, err := readPack(filepath.Join(l.dir, e.Name()))
-		if err != nil {
-			// a half-copied or hand-broken pack must not take the
-			// whole library down
-			log.Printf("library: skipping %s: %v", e.Name(), err)
-			continue
-		}
-		p.ID = e.Name()
-		packs[p.ID] = p
-	}
-	l.packs = packs
-	st, err := os.Stat(l.dir)
-	if err == nil {
-		l.scanned = st.ModTime()
-	}
-	return nil
-}
-
-func readPack(dir string) (*Pack, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "pack.json"))
-	if err != nil {
-		return nil, err
-	}
-	var p Pack
-	if err := json.Unmarshal(b, &p); err != nil {
-		return nil, fmt.Errorf("pack.json: %v", err)
-	}
-	p.Files = nil
-	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			return nil
-		}
-		if rel == "pack.json" || !d.Type().IsRegular() {
-			return nil // metadata, or a link we won't follow
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		p.Files = append(p.Files, PackFile{Path: rel, Size: info.Size()})
-		p.Bytes += info.Size()
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	sort.Slice(p.Files, func(i, j int) bool { return p.Files[i].Path < p.Files[j].Path })
-	p.FileCount = len(p.Files)
-	return &p, nil
-}
-
-// List returns every pack, newest name order, optionally narrowed by q
-// (matches the name, id, description, author or tags) and tag.
-func (l *Library) List(q, tag string) []Pack {
-	_ = l.scan()
-	q, tag = strings.ToLower(strings.TrimSpace(q)), strings.ToLower(strings.TrimSpace(tag))
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	out := make([]Pack, 0, len(l.packs))
-	for _, p := range l.packs {
-		hasTag := tag == ""
-		for _, t := range p.Tags {
-			if strings.ToLower(t) == tag {
-				hasTag = true
-			}
-		}
-		if !hasTag {
-			continue
-		}
-		if q != "" {
-			hay := strings.ToLower(strings.Join([]string{p.ID, p.Name, p.Author, p.Description, strings.Join(p.Tags, " ")}, " "))
-			if !strings.Contains(hay, q) {
-				continue
-			}
-		}
-		s := *p
-		s.Files = nil
-		out = append(out, s)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
-}
-
-// Get returns one pack with its file list.
-func (l *Library) Get(id string) (Pack, bool) {
-	_ = l.scan()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	p, ok := l.packs[id]
-	if !ok {
-		return Pack{}, false
-	}
-	return *p, true
-}
-
-// OpenFile opens one file of a pack, refusing anything outside it.
-func (l *Library) OpenFile(id, name string) (*os.File, os.FileInfo, error) {
-	if err := CheckPackID(id); err != nil {
-		return nil, nil, os.ErrNotExist
-	}
-	clean := path.Clean("/" + strings.ReplaceAll(name, `\`, "/"))
-	clean = strings.TrimPrefix(clean, "/")
-	if clean == "" || clean == "." || clean == "pack.json" || strings.HasPrefix(clean, "../") {
-		return nil, nil, os.ErrNotExist
-	}
-	root := filepath.Join(l.dir, id)
-	abs := filepath.Join(root, filepath.FromSlash(clean))
-	if rel, err := filepath.Rel(root, abs); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, nil, os.ErrNotExist
-	}
-	f, err := os.Open(abs)
-	if err != nil {
-		return nil, nil, err
-	}
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		f.Close()
-		return nil, nil, os.ErrNotExist
-	}
-	return f, info, nil
-}
-
-// AddPack copies the folder src into the library as pack, replacing an
-// existing pack of that id only when replace is set. It copies to a
-// temporary folder first, so a half-copied pack is never visible.
-func (l *Library) AddPack(src string, pack Pack, replace bool) error {
-	if err := CheckPackID(pack.ID); err != nil {
-		return err
-	}
-	if strings.TrimSpace(pack.Name) == "" {
-		return fmt.Errorf("the pack needs a name")
-	}
-	info, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%s is not a folder", src)
-	}
-	if err := os.MkdirAll(l.dir, 0o755); err != nil {
-		return err
-	}
-	dest := filepath.Join(l.dir, pack.ID)
-	if _, err := os.Stat(dest); err == nil && !replace {
-		return fmt.Errorf("pack %q already exists: pass --replace to update it", pack.ID)
-	}
-
-	tmp, err := os.MkdirTemp(l.dir, ".tmp-"+pack.ID+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp) // gone after the rename; cleans up on failure
-
-	if err := copyTree(src, tmp); err != nil {
-		return err
-	}
-	pack.Files, pack.FileCount, pack.Bytes = nil, 0, 0
-	if pack.Added.IsZero() {
-		pack.Added = time.Now().UTC().Truncate(time.Second)
-	}
-	b, err := json.MarshalIndent(pack, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "pack.json"), append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-
-	old := tmp + ".old"
-	if err := os.Rename(dest, old); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.Rename(tmp, dest); err != nil {
-		_ = os.Rename(old, dest)
-		return err
-	}
-	_ = os.RemoveAll(old)
-	return l.rescan()
-}
-
-// RemovePack deletes a pack.
-func (l *Library) RemovePack(id string) error {
-	if err := CheckPackID(id); err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(l.dir, id)); err != nil {
-		return fmt.Errorf("no pack %q", id)
-	}
-	if err := os.RemoveAll(filepath.Join(l.dir, id)); err != nil {
-		return err
-	}
-	return l.rescan()
-}
-
-// copyTree copies the regular files and folders of src into dst,
-// refusing links so a pack can't pull in something outside itself.
-func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return nil
-		}
-		target := filepath.Join(dst, rel)
-		switch {
-		case d.IsDir():
-			return os.MkdirAll(target, 0o755)
-		case d.Type().IsRegular():
-			in, err := os.Open(p)
-			if err != nil {
-				return err
-			}
-			defer in.Close()
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			out, err := os.Create(target)
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(out, in); err != nil {
-				out.Close()
-				return err
-			}
-			return out.Close()
-		default:
-			return fmt.Errorf("%s: only regular files and folders go in a pack", rel)
-		}
-	})
 }
 
 func (l *Library) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/library", l.member(l.handleList))
-	mux.HandleFunc("GET /api/library/{id}", l.member(l.handlePack))
-	mux.HandleFunc("GET /api/library/{id}/files/{path...}", l.member(l.handleFile))
+	mux.HandleFunc("GET /api/library/{id}", l.member(l.handleGet))
+	mux.HandleFunc("POST /api/library", l.member(l.handlePublish))
+	mux.HandleFunc("DELETE /api/library/{id}", l.member(l.handleRemove))
 }
 
-// member checks the forge token in "Authorization: token <t>", the same
-// way art generation does.
 func (l *Library) member(h memberHandler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "token ")
-		token = strings.TrimSpace(token)
-		if !ok || token == "" {
-			writeError(w, http.StatusUnauthorized, "sign in first")
-			return
-		}
-		sum := sha256.Sum256([]byte(token))
-		key := hex.EncodeToString(sum[:])
-
-		l.authMu.Lock()
-		hit, cached := l.seen[key]
-		l.authMu.Unlock()
-		if !cached || l.clock().After(hit.expires) {
-			m, err := l.Auth.Member(r.Context(), token)
-			if err != nil {
-				if errors.Is(err, ErrBadToken) {
-					writeError(w, http.StatusUnauthorized, "token not recognized")
-					return
-				}
-				log.Printf("library: checking a token: %v", err)
-				writeError(w, http.StatusBadGateway, "could not reach the forge")
-				return
-			}
-			hit = authHit{member: m, expires: l.clock().Add(authCacheFor)}
-			l.authMu.Lock()
-			for k, v := range l.seen {
-				if l.clock().After(v.expires) {
-					delete(l.seen, k)
-				}
-			}
-			l.seen[key] = hit
-			l.authMu.Unlock()
-		}
-		h(w, r, hit.member)
-	}
+	return l.gate.wrap(h, maxAssetBody)
 }
 
 func (l *Library) handleList(w http.ResponseWriter, r *http.Request, member string) {
-	packs := l.List(r.URL.Query().Get("q"), r.URL.Query().Get("tag"))
-	writeJSON(w, http.StatusOK, map[string]any{"packs": packs})
-}
-
-func (l *Library) handlePack(w http.ResponseWriter, r *http.Request, member string) {
-	p, ok := l.Get(r.PathValue("id"))
-	if !ok {
-		writeError(w, http.StatusNotFound, "no such asset pack")
+	items, err := l.list()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read the library")
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-func (l *Library) handleFile(w http.ResponseWriter, r *http.Request, member string) {
-	f, info, err := l.OpenFile(r.PathValue("id"), r.PathValue("path"))
+func (l *Library) handleGet(w http.ResponseWriter, r *http.Request, member string) {
+	item, err := l.get(r.PathValue("id"))
 	if errors.Is(err, os.ErrNotExist) {
-		writeError(w, http.StatusNotFound, "no such file")
+		writeError(w, http.StatusNotFound, "no such asset in the library")
 		return
 	}
 	if err != nil {
-		log.Printf("library: reading %s/%s: %v", r.PathValue("id"), r.PathValue("path"), err)
-		writeError(w, http.StatusInternalServerError, "could not read the file")
+		writeError(w, http.StatusInternalServerError, "could not read the library")
 		return
 	}
-	defer f.Close()
-	w.Header().Set("Content-Length", fmt.Sprint(info.Size()))
-	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (l *Library) handlePublish(w http.ResponseWriter, r *http.Request, member string) {
+	var req struct {
+		Kind        string         `json:"kind"`
+		Name        string         `json:"name"`
+		Description string         `json:"description"`
+		Settings    map[string]any `json:"settings"`
+		Game        string         `json:"game"`
+		By          string         `json:"by"`
+		Files       []LibraryFile  `json:"files"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	req.Kind = strings.TrimSpace(req.Kind)
+	req.Name = strings.TrimSpace(strings.ToLower(req.Name))
+	req.Description = strings.TrimSpace(req.Description)
+	req.Game = strings.TrimSpace(req.Game)
+	req.By = strings.TrimSpace(req.By)
+
+	switch {
+	case !libraryKinds[req.Kind]:
+		writeError(w, http.StatusBadRequest, "kind must be image, character, animate, tileset, sound, music or voice")
+		return
+	case !validLibraryName(req.Name):
+		writeError(w, http.StatusBadRequest, "name should be lowercase letters, digits, - or _ (at most 60)")
+		return
+	case len(req.Description) > maxDescription:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("description is longer than %d characters", maxDescription))
+		return
+	case len(req.Files) == 0:
+		writeError(w, http.StatusBadRequest, "there are no files to share")
+		return
+	case len(req.Files) > maxLibraryFiles:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("at most %d files", maxLibraryFiles))
+		return
+	}
+
+	seen := map[string]bool{}
+	for _, f := range req.Files {
+		if !libraryFileName.MatchString(f.Name) || strings.Contains(f.Name, "..") {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("%q is not a plain file name", f.Name))
+			return
+		}
+		if seen[f.Name] {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("two files are called %q", f.Name))
+			return
+		}
+		seen[f.Name] = true
+		if !libraryExts[strings.ToLower(filepath.Ext(f.Name))] {
+			writeError(w, http.StatusBadRequest, "files must be .png, .wav, .ogg or .mp3")
+			return
+		}
+		if len(f.Data) == 0 {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("%q is empty", f.Name))
+			return
+		}
+	}
+
+	item := LibraryItem{
+		ID: l.newID(), Kind: req.Kind, Name: req.Name, Description: req.Description,
+		Settings: req.Settings, By: req.By, Member: member, Game: req.Game,
+		Created: l.clock().UTC().Truncate(time.Second),
+	}
+	for _, f := range req.Files {
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(f.Name)), ".")
+		item.Files = append(item.Files, LibraryFile{Name: f.Name, Ext: ext, Data: f.Data})
+	}
+	if err := l.save(item); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not save it")
+		return
+	}
+	// the answer carries file names, not the files back
+	out := item
+	out.Files = nil
+	for _, f := range item.Files {
+		out.Files = append(out.Files, LibraryFile{Name: f.Name, Ext: f.Ext})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (l *Library) handleRemove(w http.ResponseWriter, r *http.Request, member string) {
+	id := r.PathValue("id")
+	item, err := l.get(id)
+	if errors.Is(err, os.ErrNotExist) {
+		writeError(w, http.StatusNotFound, "no such asset in the library")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read the library")
+		return
+	}
+	if item.Member != member {
+		writeError(w, http.StatusForbidden, "only the member who shared it can remove it")
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := os.RemoveAll(l.dir(id)); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not remove it")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"removed": true})
+}
+
+func validLibraryName(name string) bool { return libraryNamePattern.MatchString(name) }
+
+func (l *Library) newID() string {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)
+	return l.clock().Format("20060102-150405") + "-" + hex.EncodeToString(b)
+}
+
+func (l *Library) dir(id string) string { return filepath.Join(l.Dir, id) }
+
+// save writes the entry's files and item.json as one folder, atomically.
+func (l *Library) save(item LibraryItem) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	tmp, err := os.MkdirTemp(l.Dir, ".new-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+
+	meta := item
+	meta.Thumb = nil
+	meta.Files = nil
+	for _, f := range item.Files {
+		if err := os.WriteFile(filepath.Join(tmp, f.Name), f.Data, 0o600); err != nil {
+			return err
+		}
+		meta.Files = append(meta.Files, LibraryFile{Name: f.Name, Ext: f.Ext})
+	}
+	b, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "item.json"), append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, l.dir(item.ID))
+}
+
+// get loads one entry with its files.
+func (l *Library) get(id string) (LibraryItem, error) {
+	item, err := l.load(id)
+	if err != nil {
+		return LibraryItem{}, err
+	}
+	for i, f := range item.Files {
+		b, err := os.ReadFile(filepath.Join(l.dir(id), f.Name))
+		if err != nil {
+			return LibraryItem{}, err
+		}
+		item.Files[i].Data = b
+	}
+	return item, nil
+}
+
+// load reads item.json, without the files.
+func (l *Library) load(id string) (LibraryItem, error) {
+	var item LibraryItem
+	if !libraryIDPattern.MatchString(id) {
+		return item, os.ErrNotExist
+	}
+	b, err := os.ReadFile(filepath.Join(l.dir(id), "item.json"))
+	if err != nil {
+		return item, err
+	}
+	if err := json.Unmarshal(b, &item); err != nil {
+		return item, err
+	}
+	item.ID = id
+	return item, nil
+}
+
+// list is every entry, newest first, with a small preview picture.
+func (l *Library) list() ([]LibraryItem, error) {
+	entries, err := os.ReadDir(l.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []LibraryItem{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	items := []LibraryItem{}
+	for _, e := range entries {
+		if !e.IsDir() || !libraryIDPattern.MatchString(e.Name()) {
+			continue
+		}
+		item, err := l.load(e.Name())
+		if err != nil {
+			continue // a half-written or old entry: keep the rest usable
+		}
+		item.Thumb = l.thumb(item)
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].Created.Equal(items[j].Created) {
+			return items[i].Created.After(items[j].Created)
+		}
+		return items[i].ID > items[j].ID
+	})
+	return items, nil
+}
+
+// thumb is the first picture of an entry, if it is small enough for a grid.
+func (l *Library) thumb(item LibraryItem) []byte {
+	for _, f := range item.Files {
+		if strings.EqualFold(filepath.Ext(f.Name), ".png") {
+			b, err := os.ReadFile(filepath.Join(l.dir(item.ID), f.Name))
+			if err == nil && len(b) <= maxThumb {
+				return b
+			}
+			return nil
+		}
+	}
+	return nil
 }

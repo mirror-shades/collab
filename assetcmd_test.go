@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -17,19 +18,20 @@ import (
 	"time"
 
 	"collab/internal/art"
-	"collab/internal/library"
 	"collab/internal/pixellab"
 	"collab/internal/server"
 )
 
-// fakeArtServer plays collab-server's /api/assets routes.
+// fakeArtServer plays collab-server's /api/assets and /api/library routes.
 type fakeArtServer struct {
 	mu       sync.Mutex
-	requests []string          // "kind" per POST, in order
-	bodies   []map[string]any  // their bodies
-	polls    int               // job polls before it completes
-	status   int               // force this status on POSTs
-	results  map[string]string // kind -> finished result JSON
+	requests []string                   // "kind" per POST, in order
+	bodies   []map[string]any           // their bodies
+	polls    int                        // job polls before it completes
+	status   int                        // force this status on POSTs
+	results  map[string]string          // kind -> finished result JSON
+	library  map[string]art.LibraryItem // shared assets by id
+	shared   int                        // how many were published
 }
 
 func pngOf(t *testing.T, w, h int) []byte {
@@ -85,6 +87,63 @@ func (f *fakeArtServer) start(t *testing.T) string {
 		kind := strings.TrimPrefix(r.PathValue("id"), "job-")
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(f.results[kind]))
+	})
+	mux.HandleFunc("GET /api/library", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		list := []art.LibraryItem{}
+		for _, full := range f.library {
+			it := full
+			it.Files = nil
+			for _, file := range full.Files {
+				it.Files = append(it.Files, art.LibraryFile{Name: file.Name, Ext: file.Ext})
+			}
+			if len(full.Files) > 0 {
+				it.Thumb = full.Files[0].Data
+			}
+			list = append(list, it)
+		}
+		f.mu.Unlock()
+		reply(w, 200, map[string]any{"items": list})
+	})
+	mux.HandleFunc("GET /api/library/{id}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		it, ok := f.library[r.PathValue("id")]
+		f.mu.Unlock()
+		if !ok {
+			reply(w, 404, map[string]string{"error": "no such asset in the library"})
+			return
+		}
+		reply(w, 200, it)
+	})
+	mux.HandleFunc("POST /api/library", func(w http.ResponseWriter, r *http.Request) {
+		var it art.LibraryItem
+		json.NewDecoder(r.Body).Decode(&it)
+		f.mu.Lock()
+		if f.library == nil {
+			f.library = map[string]art.LibraryItem{}
+		}
+		f.shared++
+		it.ID = fmt.Sprintf("20261211-120000-%06d", f.shared)
+		it.Member, it.By = "sam", "Sam"
+		f.library[it.ID] = it
+		f.mu.Unlock()
+		out := it
+		out.Files = nil
+		for _, file := range it.Files {
+			out.Files = append(out.Files, art.LibraryFile{Name: file.Name, Ext: file.Ext})
+		}
+		reply(w, 200, out)
+	})
+	mux.HandleFunc("DELETE /api/library/{id}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		_, ok := f.library[r.PathValue("id")]
+		delete(f.library, r.PathValue("id"))
+		f.mu.Unlock()
+		if !ok {
+			reply(w, 404, map[string]string{"error": "no such asset in the library"})
+			return
+		}
+		reply(w, 200, map[string]bool{"removed": true})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -355,106 +414,5 @@ func TestAssetSoundCommands(t *testing.T) {
 	}
 	if body := f.bodies[0]; f.requests[0] != "music" || body["seconds"] != float64(30) || body["vocals"] != false {
 		t.Fatalf("request %v %v", f.requests, body)
-	}
-}
-
-// fakeLibraryServer plays collab-server's /api/library routes.
-func fakeLibraryServer(t *testing.T) *httptest.Server {
-	t.Helper()
-	files := map[string]string{"tiles/grass.png": "grass", "readme.txt": "hello"}
-	mux := http.NewServeMux()
-	check := func(w http.ResponseWriter, r *http.Request) bool {
-		if r.Header.Get("Authorization") != "token tok-sam" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return false
-		}
-		return true
-	}
-	mux.HandleFunc("GET /api/library", func(w http.ResponseWriter, r *http.Request) {
-		if !check(w, r) {
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]any{"packs": []library.Pack{
-			{ID: "kenney-tiles", Name: "Kenney Tiles", License: "CC0-1.0", FileCount: len(files)},
-		}})
-	})
-	mux.HandleFunc("GET /api/library/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !check(w, r) {
-			return
-		}
-		if r.PathValue("id") != "kenney-tiles" {
-			w.WriteHeader(http.StatusNotFound)
-			json.NewEncoder(w).Encode(map[string]string{"error": "no such asset pack"})
-			return
-		}
-		var list []library.File
-		for p := range files {
-			list = append(list, library.File{Path: p})
-		}
-		json.NewEncoder(w).Encode(library.Pack{
-			ID: "kenney-tiles", Name: "Kenney Tiles", Author: "Kenney", License: "CC0-1.0",
-			Source: "https://kenney.nl", Files: list,
-		})
-	})
-	mux.HandleFunc("GET /api/library/{id}/files/{path...}", func(w http.ResponseWriter, r *http.Request) {
-		if !check(w, r) {
-			return
-		}
-		b, ok := files[r.PathValue("path")]
-		if !ok {
-			w.WriteHeader(http.StatusNotFound)
-			json.NewEncoder(w).Encode(map[string]string{"error": "no such file"})
-			return
-		}
-		w.Write([]byte(b))
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
-}
-
-func TestAssetLibrary(t *testing.T) {
-	srv := fakeLibraryServer(t)
-	game := t.TempDir()
-	os.WriteFile(filepath.Join(game, "project.godot"), []byte("; game"), 0o644)
-
-	oldServer, oldGame := assetServer, assetGameDir
-	assetServer = func() (string, string, string) { return srv.URL, "tok-sam", "Sam" }
-	assetGameDir = func() (string, error) { return game, nil }
-	defer func() { assetServer, assetGameDir = oldServer, oldGame }()
-	run := func(args ...string) (int, string, string) {
-		var out, errOut bytes.Buffer
-		code := runAssetCommand(args, &out, &errOut)
-		return code, out.String(), errOut.String()
-	}
-
-	code, out, errOut := run("library", "list")
-	if code != 0 || !strings.Contains(out, "kenney-tiles") {
-		t.Fatalf("list: %d %s %s", code, out, errOut)
-	}
-
-	code, out, errOut = run("library", "get", "kenney-tiles")
-	if code != 0 {
-		t.Fatalf("get: %d %s %s", code, out, errOut)
-	}
-	root := filepath.Join(game, "assets", "library", "kenney-tiles")
-	if b, err := os.ReadFile(filepath.Join(root, "tiles", "grass.png")); err != nil || string(b) != "grass" {
-		t.Fatalf("grass = %q, %v", b, err)
-	}
-	if b, err := os.ReadFile(filepath.Join(root, "library.json")); err != nil || !strings.Contains(string(b), "CC0-1.0") {
-		t.Fatalf("library.json = %s, %v", b, err)
-	}
-	if !strings.Contains(out, "CREDITS.md") {
-		t.Errorf("no credit hint: %s", out)
-	}
-
-	if code, _, _ := run("library", "get", "kenney-tiles"); code == 0 {
-		t.Error("getting over an existing folder worked without --force")
-	}
-	if code, _, errOut := run("library", "get", "kenney-tiles", "--force", "--into", "assets/packs"); code != 0 {
-		t.Fatalf("force: %d %s", code, errOut)
-	}
-	if _, err := os.Stat(filepath.Join(game, "assets", "packs", "readme.txt")); err != nil {
-		t.Fatal(err)
 	}
 }

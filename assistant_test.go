@@ -87,7 +87,7 @@ func TestTaskCommand(t *testing.T) {
 	}
 	before := len(got.Comments)
 	if code, _, _ := run("", "done", "now"); code == 0 {
-		t.Fatal("done took an argument")
+		t.Fatal("closed a task called \"now\"")
 	}
 	if code, out, e := run("", "done"); code != 0 || !strings.Contains(out, "#"+id) {
 		t.Fatalf("done: %d %q %q", code, out, e)

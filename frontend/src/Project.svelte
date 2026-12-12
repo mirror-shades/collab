@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { api, errText, ago } from './api.js'
   import Avatar from './Avatar.svelte'
-  import Art from './Art.svelte'
+  import Assets from './Assets.svelte'
   import GameSettings from './GameSettings.svelte'
 
   let { onBack } = $props()
@@ -17,7 +17,7 @@
   let checking = $state(false)
   let now = $state(Date.now())
 
-  let view = $state('tasks') // tasks | art
+  let view = $state('tasks') // tasks | assets
   let selectedId = $state('')
   let message = $state('')
   let busy = $state('') // play | build | update | submit | ''
@@ -272,7 +272,7 @@
 
     <div class="views" role="tablist" aria-label="View">
       <button role="tab" aria-selected={view === 'tasks'} class:on={view === 'tasks'} onclick={() => (view = 'tasks')}>Tasks</button>
-      <button role="tab" aria-selected={view === 'art'} class:on={view === 'art'} onclick={() => (view = 'art')}>Assets</button>
+      <button role="tab" aria-selected={view === 'assets'} class:on={view === 'assets'} onclick={() => (view = 'assets')}>Assets</button>
     </div>
 
     <span class="sync" title={status?.dir ?? ''}>
@@ -313,8 +313,8 @@
     </div>
   </header>
 
-  {#if view === 'art'}
-    <Art />
+  {#if view === 'assets'}
+    <Assets />
   {:else}
   <div class="layout">
     <aside>

@@ -24,6 +24,8 @@ friend's PC                                 server
 
 ```
 main.go, app.go, actions.go the app (Wails): its Go side
+assistant.go, assetcmd.go,  `collab task|asset|...`: every action of the window as a
+  agentcmd.go               command, for the assistant (documented in templates/game/AGENTS.md)
 frontend/                   the app's window (Svelte); dist/ is embedded
 build/                      icon, manifest and version info for the exe
 internal/config             settings in %AppData%\collab
@@ -32,15 +34,13 @@ internal/game               git, Godot install/run, assistant launch
 internal/join               the /api/join client
 internal/studio             the /api/games client: rename, describe, archive
 internal/art                `collab asset ...`: art from the server, saved in the game
-internal/library            the app's side of the free asset library (server: internal/server/library.go)
 internal/pixellab           Pixel Lab API client (server only; see docs/assets.md)
 internal/fal                fal.ai API client: sound effects, music, voices (server only)
 internal/forge             minimal Forgejo API client (PR + merge)
-internal/server             the join and game-settings endpoints, invite store, forge client
+internal/server             the join, game-settings and shared asset library endpoints, invite store, forge client
 cmd/collab-server           the server binary
 templates/game              AGENTS.md (+ CLAUDE.md), GAME.md, .gitignore, .gitattributes
 docs/join-api.md            the join contract
-docs/library.md             the free asset library (server, CLI, house rules)
 ```
 
 ## Build
@@ -128,10 +128,6 @@ collab-server serve \
   --admin-token <forge-admin-token>
 ```
 
-Free asset packs for members go in `$COLLAB_DATA/library`; add one with
-`collab-server library add <folder> --id ... --name ... --license ...`
-(see `docs/library.md`).
-
 **On a friend's machine**: send them `dist\collab.exe` and the invite
 link. They double-click it, and Setup asks for their name, assistant, dev
 folder and the invite link (Git is installed for them if missing). Then
@@ -153,6 +149,22 @@ window:
 
 `collab-server invite` (or `collab-invite` on the VM) and
 `collab-server serve` are the server side.
+
+### Commands, for the assistant
+
+The assistant BUILD opens can't press buttons, so everything the window
+does is also a command of the same program (`collab help` lists them;
+BUILD puts the program's path in `COLLAB_APP`): `status`, `play`,
+`update`, `history`, `submit`, `build`, `task ...`, `asset ...` (making
+art and sound, the Assets tab's drafts, and the studio's shared library),
+`game ...` (the gear),
+`games ...` (Projects), `profile`, `setup ...`, `join` and `app ...`.
+Each takes `--json`. The game's `AGENTS.md` is their reference and says
+when the assistant may use each; keep it in step with `agentcmd.go` when
+the window gains a button. A command works on the game it runs in and
+leaves the window's open game alone; settings it changes (a name, a
+refreshed token) reach the open window, which reads the config again when
+it changes on disk.
 
 ## The task board
 
@@ -229,7 +241,8 @@ offline machine) tasks fall back to a local `tasks.json`.
 - The `*_test.go` files at the root cover the backend without a GUI. The UI was clicked
   through against a mocked backend; BUILD/PLAY have not been run in the real
   window yet.
-- There is one app, the window; there is no command-line version.
+- There is one app, the window, plus the commands above for the
+  assistant (the window's exe answers them without opening).
   Joining, listing, downloading, creating games and SUBMIT are tested
   against fake servers only, not yet against a real Forgejo.
 - The task board, SUBMIT and update checks follow the open game: its repo

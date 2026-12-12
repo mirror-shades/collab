@@ -31,6 +31,10 @@ func NoCredits(err error) bool { return errors.Is(err, errCredits) }
 // errNoFalCredits is ErrNoCredits for sound.
 var errNoFalCredits error = creditsError("the studio is out of fal.ai credits; ask whoever runs the server")
 
+// ErrNoLibrary means the studio server has no shared asset library (an
+// older server).
+var ErrNoLibrary = errors.New("the studio server has no shared asset library yet; ask whoever runs it")
+
 var errCredits = errors.New("out of credits")
 
 type creditsError string
@@ -229,8 +233,15 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
 		switch resp.StatusCode {
 		case http.StatusNotFound, http.StatusMethodNotAllowed:
-			if e.Error == "" || strings.HasPrefix(path, "/api/assets/status") ||
-				!strings.HasPrefix(path, "/api/assets/jobs/") {
+			switch {
+			case strings.HasPrefix(path, "/api/library"):
+				if e.Error == "" {
+					// no such route: the server predates the library
+					return ErrNoLibrary
+				}
+				// a missing entry: the server's own words
+			case e.Error == "" || strings.HasPrefix(path, "/api/assets/status") ||
+				!strings.HasPrefix(path, "/api/assets/jobs/"):
 				// no such route: art is off, or the server predates it
 				return ErrOff
 			}
