@@ -32,6 +32,7 @@ internal/game               git, Godot install/run, assistant launch
 internal/join               the /api/join client
 internal/studio             the /api/games client: rename, describe, archive
 internal/art                `collab asset ...`: art from the server, saved in the game
+internal/library            the app's side of the free asset library (server: internal/server/library.go)
 internal/pixellab           Pixel Lab API client (server only; see docs/assets.md)
 internal/fal                fal.ai API client: sound effects, music, voices (server only)
 internal/forge             minimal Forgejo API client (PR + merge)
@@ -39,6 +40,7 @@ internal/server             the join and game-settings endpoints, invite store, 
 cmd/collab-server           the server binary
 templates/game              AGENTS.md (+ CLAUDE.md), GAME.md, .gitignore, .gitattributes
 docs/join-api.md            the join contract
+docs/library.md             the free asset library (server, CLI, house rules)
 ```
 
 ## Build
@@ -125,6 +127,10 @@ collab-server serve \
   --org games \
   --admin-token <forge-admin-token>
 ```
+
+Free asset packs for members go in `$COLLAB_DATA/library`; add one with
+`collab-server library add <folder> --id ... --name ... --license ...`
+(see `docs/library.md`).
 
 **On a friend's machine**: send them `dist\collab.exe` and the invite
 link. They double-click it, and Setup asks for their name, assistant, dev

@@ -81,8 +81,9 @@ sudo systemctl enable --now collab-server
 ```
 
 Caddy is already configured to send `/api/join`, `/api/refresh`,
-`/api/assets/*` and `/api/games/*` to it (`update-server.sh` keeps
-`/etc/caddy/Caddyfile` in step with `deploy/Caddyfile`).
+`/api/assets/*`, `/api/games/*` and `/api/library/*` to it
+(`update-server.sh` keeps `/etc/caddy/Caddyfile` in step with
+`deploy/Caddyfile`).
 
 ### Art generation (Pixel Lab)
 
@@ -116,6 +117,27 @@ The same ledger records sound, music and voices (kinds `sound`, `music`,
 hold the price from fal's model pages for what was asked: $0.0018 a
 second of sound effect, $0.0002 a second of music, $0.02 per 1000
 characters spoken. Check fal.ai's billing page for the real total.
+
+### Free asset library
+
+The server keeps a catalog of free game assets (sprites, tiles, sounds,
+fonts) that members can pull into their game. It needs no key: packs live
+in `$COLLAB_LIBRARY`, or `$COLLAB_DATA/library` when that is empty. Add one
+with the server binary on the VM (it can run while the server is up; the
+server notices new packs):
+
+```sh
+collab-server library add ~/kenney-platformer \
+  --id kenney-platformer --name "Platformer Pack" \
+  --author Kenney --license CC0-1.0 --source https://kenney.nl/assets/platformer-pack \
+  --tags tiles,platformer
+collab-server library list
+collab-server library remove kenney-platformer
+```
+
+Only members with a forge account in the organization can read it; nobody
+can change it through the API. The files are served from the same folder,
+so keep it on the VM's disk.
 
 ## 5. Check it
 

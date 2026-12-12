@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"collab/internal/art"
 	"collab/internal/fal"
+	"collab/internal/library"
 )
 
 // `collab asset ...` makes pixel art for the assistant (AGENTS.md
@@ -78,7 +80,7 @@ type assetCmd struct {
 }
 
 func runAssetCommand(args []string, stdout, stderr io.Writer) int {
-	usage := `usage: collab asset status | image | character | animate | tileset | edit | unzoom | sound | music | voice (see AGENTS.md)`
+	usage := `usage: collab asset status | image | character | animate | tileset | edit | unzoom | sound | music | voice | library (see AGENTS.md)`
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "collab: "+format+"\n", a...)
 		return code
@@ -135,13 +137,15 @@ func runAssetCommand(args []string, stdout, stderr io.Writer) int {
 		err = c.music(args[1:])
 	case "voice":
 		err = c.voice(args[1:])
+	case "library":
+		err = c.library(args[1:])
 	default:
 		return fail(1, "unknown command %q\n%s", args[0], usage)
 	}
 	switch {
 	case err == nil:
 		return 0
-	case errors.Is(err, art.ErrOff), art.NoCredits(err):
+	case errors.Is(err, art.ErrOff), errors.Is(err, library.ErrOff), art.NoCredits(err):
 		return fail(2, "%v", err)
 	}
 	return fail(1, "%v", err)
@@ -390,6 +394,133 @@ func (c *assetCmd) voice(args []string) error {
 	req := c.common(line, -1)
 	req["voice"], req["speed"] = *voice, *speed
 	return c.run("voice", name, line, req, map[string]any{"voice": *voice, "speed": *speed})
+}
+
+// library lists the free asset packs on the studio server, or copies one
+// into the game with its attribution.
+func (c *assetCmd) library(args []string) error {
+	server, token, _ := assetServer()
+	lc, err := library.NewClient(server, token)
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 || args[0] == "list" {
+		return c.libraryList(lc, args)
+	}
+	if args[0] == "get" {
+		return c.libraryGet(lc, args[1:])
+	}
+	return fmt.Errorf("usage: collab asset library [list [query]] [--tag T] | get <pack> [--into folder] [--force]")
+}
+
+func (c *assetCmd) libraryList(lc *library.Client, args []string) error {
+	if len(args) > 0 && args[0] == "list" {
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("library list", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	tag := fs.String("tag", "", "only packs with this tag")
+	q := fs.String("q", "", "search names, descriptions and tags")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%v\nusage: collab asset library [list [query]] [--tag T]", err)
+	}
+	query := *q
+	if fs.NArg() > 0 {
+		query = strings.Join(fs.Args(), " ")
+	}
+	packs, err := lc.List(c.ctx, query, *tag)
+	if err != nil {
+		return err
+	}
+	if len(packs) == 0 {
+		fmt.Fprintln(c.stdout, "No asset packs match.")
+		return nil
+	}
+	for _, p := range packs {
+		line := p.ID + "  " + p.Name
+		if p.License != "" {
+			line += "  (" + p.License + ")"
+		}
+		if p.FileCount > 0 {
+			line += fmt.Sprintf("  %d files", p.FileCount)
+		}
+		fmt.Fprintln(c.stdout, line)
+	}
+	return nil
+}
+
+func (c *assetCmd) libraryGet(lc *library.Client, args []string) error {
+	const usage = `collab asset library get <pack> [--into folder] [--force]`
+	fs := flag.NewFlagSet("library get", flag.ContinueOnError)
+	into := fs.String("into", "", "where in the game (default assets/library/<pack>)")
+	force := fs.Bool("force", false, "write over files that are already there")
+	pos, err := parse(fs, args, 1, usage)
+	if err != nil {
+		return err
+	}
+	id := pos[0]
+	pack, err := lc.Get(c.ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(pack.Files) == 0 {
+		return fmt.Errorf("pack %s has no files", id)
+	}
+
+	rel := strings.TrimSpace(*into)
+	if rel == "" {
+		rel = "assets/library/" + id
+	}
+	dest := filepath.Join(c.game, filepath.FromSlash(rel))
+	if !art.Inside(c.game, dest) {
+		return fmt.Errorf("%s is outside the game folder", rel)
+	}
+	if _, err := os.Stat(dest); err == nil && !*force {
+		return fmt.Errorf("%s already exists: pass --force to write over it", filepath.ToSlash(rel))
+	}
+
+	for _, f := range pack.Files {
+		b, err := lc.Download(c.ctx, id, f.Path)
+		if err != nil {
+			return fmt.Errorf("%s: %w", f.Path, err)
+		}
+		target := filepath.Join(dest, filepath.FromSlash(f.Path))
+		if !art.Inside(dest, target) {
+			return fmt.Errorf("%s is outside the pack", f.Path)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, b, 0o644); err != nil {
+			return err
+		}
+	}
+
+	meta := map[string]any{
+		"id": pack.ID, "name": pack.Name, "author": pack.Author,
+		"license": pack.License, "source": pack.Source, "description": pack.Description,
+	}
+	b, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dest, "library.json"), append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(c.stdout, "Saved %d files from %q to %s/\n", len(pack.Files), pack.Name, filepath.ToSlash(rel))
+	fmt.Fprintf(c.stdout, "Credit it in CREDITS.md: %s", pack.Name)
+	if pack.Author != "" {
+		fmt.Fprintf(c.stdout, " by %s", pack.Author)
+	}
+	if pack.License != "" {
+		fmt.Fprintf(c.stdout, ", %s", pack.License)
+	}
+	if pack.Source != "" {
+		fmt.Fprintf(c.stdout, ", %s", pack.Source)
+	}
+	fmt.Fprintln(c.stdout)
+	return nil
 }
 
 // edit changes existing art from a sentence; the result is a new piece of

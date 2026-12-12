@@ -375,6 +375,38 @@ You edit `.tscn` and `.tres` as text, so:
 - You may make simple placeholder art in code or as basic shapes; say it's
   a placeholder.
 
+### Free asset packs
+
+The studio server also keeps a library of free asset packs (sprites,
+tiles, sounds, fonts). Prefer a pack when one fits: it costs nothing and
+is already licensed. List and pull them from the game folder:
+
+```sh
+# bash
+"$COLLAB_APP" asset library                 # every pack
+"$COLLAB_APP" asset library knight          # search names, tags, descriptions
+"$COLLAB_APP" asset library list --tag tiles
+"$COLLAB_APP" asset library get <pack>      # into assets/library/<pack>/
+```
+
+```powershell
+# PowerShell: always end with | Out-String, or the output is lost
+& $env:COLLAB_APP asset library | Out-String
+& $env:COLLAB_APP asset library get <pack> | Out-String
+```
+
+- `get` writes the files plus `library.json` (name, author, license,
+  source). Keep that file with them, and add every pack you use to
+  `CREDITS.md`: file, author, license, link. That is the rule for outside
+  assets, and the library is no exception.
+- Copy what the game uses into its own folder; don't edit the pack's files
+  in place, and don't commit a whole pack just because you downloaded it.
+- `get --into <folder> --force` puts it somewhere else, or over an existing
+  copy. Exit code 2 means the server has no library: use generated or
+  placeholder art instead and carry on.
+- If the pack's style clashes with the game, say so and offer to generate
+  matching art instead.
+
 ### Making art
 
 The launcher can draw pixel art with Pixel Lab, paid for by the studio.

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"collab/internal/art"
+	"collab/internal/library"
 	"collab/internal/pixellab"
 	"collab/internal/server"
 )
@@ -354,5 +355,106 @@ func TestAssetSoundCommands(t *testing.T) {
 	}
 	if body := f.bodies[0]; f.requests[0] != "music" || body["seconds"] != float64(30) || body["vocals"] != false {
 		t.Fatalf("request %v %v", f.requests, body)
+	}
+}
+
+// fakeLibraryServer plays collab-server's /api/library routes.
+func fakeLibraryServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	files := map[string]string{"tiles/grass.png": "grass", "readme.txt": "hello"}
+	mux := http.NewServeMux()
+	check := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("Authorization") != "token tok-sam" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return false
+		}
+		return true
+	}
+	mux.HandleFunc("GET /api/library", func(w http.ResponseWriter, r *http.Request) {
+		if !check(w, r) {
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"packs": []library.Pack{
+			{ID: "kenney-tiles", Name: "Kenney Tiles", License: "CC0-1.0", FileCount: len(files)},
+		}})
+	})
+	mux.HandleFunc("GET /api/library/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !check(w, r) {
+			return
+		}
+		if r.PathValue("id") != "kenney-tiles" {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"error": "no such asset pack"})
+			return
+		}
+		var list []library.File
+		for p := range files {
+			list = append(list, library.File{Path: p})
+		}
+		json.NewEncoder(w).Encode(library.Pack{
+			ID: "kenney-tiles", Name: "Kenney Tiles", Author: "Kenney", License: "CC0-1.0",
+			Source: "https://kenney.nl", Files: list,
+		})
+	})
+	mux.HandleFunc("GET /api/library/{id}/files/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		if !check(w, r) {
+			return
+		}
+		b, ok := files[r.PathValue("path")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"error": "no such file"})
+			return
+		}
+		w.Write([]byte(b))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestAssetLibrary(t *testing.T) {
+	srv := fakeLibraryServer(t)
+	game := t.TempDir()
+	os.WriteFile(filepath.Join(game, "project.godot"), []byte("; game"), 0o644)
+
+	oldServer, oldGame := assetServer, assetGameDir
+	assetServer = func() (string, string, string) { return srv.URL, "tok-sam", "Sam" }
+	assetGameDir = func() (string, error) { return game, nil }
+	defer func() { assetServer, assetGameDir = oldServer, oldGame }()
+	run := func(args ...string) (int, string, string) {
+		var out, errOut bytes.Buffer
+		code := runAssetCommand(args, &out, &errOut)
+		return code, out.String(), errOut.String()
+	}
+
+	code, out, errOut := run("library", "list")
+	if code != 0 || !strings.Contains(out, "kenney-tiles") {
+		t.Fatalf("list: %d %s %s", code, out, errOut)
+	}
+
+	code, out, errOut = run("library", "get", "kenney-tiles")
+	if code != 0 {
+		t.Fatalf("get: %d %s %s", code, out, errOut)
+	}
+	root := filepath.Join(game, "assets", "library", "kenney-tiles")
+	if b, err := os.ReadFile(filepath.Join(root, "tiles", "grass.png")); err != nil || string(b) != "grass" {
+		t.Fatalf("grass = %q, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "library.json")); err != nil || !strings.Contains(string(b), "CC0-1.0") {
+		t.Fatalf("library.json = %s, %v", b, err)
+	}
+	if !strings.Contains(out, "CREDITS.md") {
+		t.Errorf("no credit hint: %s", out)
+	}
+
+	if code, _, _ := run("library", "get", "kenney-tiles"); code == 0 {
+		t.Error("getting over an existing folder worked without --force")
+	}
+	if code, _, errOut := run("library", "get", "kenney-tiles", "--force", "--into", "assets/packs"); code != 0 {
+		t.Fatalf("force: %d %s", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(game, "assets", "packs", "readme.txt")); err != nil {
+		t.Fatal(err)
 	}
 }

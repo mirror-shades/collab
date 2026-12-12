@@ -34,6 +34,8 @@ func main() {
 		invite(os.Args[2:])
 	case "assets":
 		assets(os.Args[2:])
+	case "library":
+		libraryCmd(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -47,10 +49,12 @@ Usage:
   collab-server serve    run the join server
   collab-server invite   create an invite code
   collab-server assets   art spending (report) and the Pixel Lab balance
+  collab-server library  add, list or remove free asset packs
 
 Environment (flags win):
   COLLAB_ADDR          listen address (default :8080)
   COLLAB_DATA          data folder (default data)
+  COLLAB_LIBRARY       free asset packs folder (default $COLLAB_DATA/library)
   COLLAB_PUBLIC_URL    public URL of this server
   COLLAB_FORGE_URL     forge URL (defaults to the public URL)
   COLLAB_ORG           forge organization that holds the games (default games)
@@ -74,6 +78,7 @@ func serve(args []string) {
 	publicURL := fs.String("public-url", env("COLLAB_PUBLIC_URL", "http://127.0.0.1:8080"), "public URL of this server")
 	forgeURL := fs.String("forge-url", env("COLLAB_FORGE_URL", ""), "forge URL (defaults to public-url)")
 	org := fs.String("org", env("COLLAB_ORG", "games"), "forge organization that holds every game")
+	libraryDir := fs.String("library", env("COLLAB_LIBRARY", ""), "free asset packs folder (default data/library)")
 	adminToken := fs.String("admin-token", env("FORGE_ADMIN_TOKEN", ""), "forge admin token")
 	pixellabToken := fs.String("pixellab-token", env("PIXELLAB_TOKEN", ""), "the studio's Pixel Lab API token")
 	falKey := fs.String("fal-key", env("FAL_KEY", ""), "the studio's fal.ai API key")
@@ -106,6 +111,17 @@ func serve(args []string) {
 		server.NewLimiter(10, 10*time.Minute),
 	)
 	s.Games = server.NewGames(forge)
+
+	libDir := *libraryDir
+	if libDir == "" {
+		libDir = filepath.Join(*dataDir, "library")
+	}
+	lib, err := server.OpenLibrary(libDir, forge)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s.Library = lib
+	log.Printf("%d free asset packs in %s", len(lib.List("", "")), libDir)
 
 	if *pixellabToken != "" || *falKey != "" {
 		jobs, err := server.OpenAssetJobs(filepath.Join(*dataDir, "asset-jobs.json"))
@@ -306,6 +322,170 @@ func assetsReport(args []string) {
 	fmt.Fprintf(tw, "ALL\t%s\t\t\n", cell(sum))
 	tw.Flush()
 	fmt.Println("(n) = number of charges; gen = subscription generations; costs as Pixel Lab reported them")
+}
+
+func libraryCmd(args []string) {
+	if len(args) == 0 {
+		fmt.Print(`Usage:
+  collab-server library add <folder> --id ID --name NAME [--author ...] [--license ...] [--source URL]
+                                     [--description ...] [--tags a,b] [--replace]
+  collab-server library list
+  collab-server library remove <id>
+`)
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "add":
+		libraryAdd(args[1:])
+	case "list":
+		libraryList(args[1:])
+	case "remove":
+		libraryRemove(args[1:])
+	default:
+		fmt.Fprintf(os.Stderr, "unknown library command %q\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func openLibrary(dataDir, dir string) *server.Library {
+	if dir == "" {
+		dir = filepath.Join(dataDir, "library")
+	}
+	l, err := server.OpenLibrary(dir, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return l
+}
+
+func libraryAdd(args []string) {
+	fs := flag.NewFlagSet("library add", flag.ExitOnError)
+	dataDir := fs.String("data", env("COLLAB_DATA", "data"), "data folder")
+	libDir := fs.String("library", env("COLLAB_LIBRARY", ""), "asset library folder (default data/library)")
+	id := fs.String("id", "", "pack id, like kenney-platformer")
+	name := fs.String("name", "", "pack name")
+	author := fs.String("author", "", "who made it")
+	license := fs.String("license", "", "license, like CC0-1.0 or CC-BY-4.0")
+	source := fs.String("source", "", "where it came from (a URL)")
+	description := fs.String("description", "", "what is in it")
+	tags := fs.String("tags", "", "comma separated, like tiles,platformer")
+	replace := fs.Bool("replace", false, "update the pack if the id is already there")
+	pos := parseFlags(fs, args)
+	if len(pos) != 1 {
+		log.Fatal("usage: collab-server library add <folder> --id ID --name NAME")
+	}
+	src := pos[0]
+	if *id == "" {
+		*id = packSlug(filepath.Base(filepath.Clean(src)))
+	}
+	if err := server.CheckPackID(*id); err != nil {
+		log.Fatal(err)
+	}
+	if *name == "" {
+		*name = filepath.Base(filepath.Clean(src))
+	}
+	var tagList []string
+	for _, t := range strings.Split(*tags, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			tagList = append(tagList, t)
+		}
+	}
+	pack := server.Pack{
+		ID: *id, Name: *name, Author: *author, License: *license,
+		Source: *source, Description: *description, Tags: tagList,
+	}
+	l := openLibrary(*dataDir, *libDir)
+	if err := l.AddPack(src, pack, *replace); err != nil {
+		log.Fatal(err)
+	}
+	p, _ := l.Get(*id)
+	fmt.Printf("added %s: %s (%d files, %s)\n", p.ID, p.Name, p.FileCount, humanBytes(p.Bytes))
+}
+
+func libraryList(args []string) {
+	fs := flag.NewFlagSet("library list", flag.ExitOnError)
+	dataDir := fs.String("data", env("COLLAB_DATA", "data"), "data folder")
+	libDir := fs.String("library", env("COLLAB_LIBRARY", ""), "asset library folder (default data/library)")
+	fs.Parse(args)
+
+	l := openLibrary(*dataDir, *libDir)
+	packs := l.List("", "")
+	if len(packs) == 0 {
+		fmt.Println("no asset packs")
+		return
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(tw, "ID\tNAME\tLICENSE\tFILES\tSIZE\n")
+	for _, p := range packs {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", p.ID, p.Name, p.License, p.FileCount, humanBytes(p.Bytes))
+	}
+	tw.Flush()
+}
+
+func libraryRemove(args []string) {
+	fs := flag.NewFlagSet("library remove", flag.ExitOnError)
+	dataDir := fs.String("data", env("COLLAB_DATA", "data"), "data folder")
+	libDir := fs.String("library", env("COLLAB_LIBRARY", ""), "asset library folder (default data/library)")
+	pos := parseFlags(fs, args)
+	if len(pos) != 1 {
+		log.Fatal("usage: collab-server library remove <id>")
+	}
+	l := openLibrary(*dataDir, *libDir)
+	if err := l.RemovePack(pos[0]); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("removed %s\n", pos[0])
+}
+
+// parseFlags reads flags anywhere among args (Go's flag package stops at
+// the first plain argument) and returns the plain arguments.
+func parseFlags(fs *flag.FlagSet, args []string) []string {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			log.Fatal(err)
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos
+		}
+		pos = append(pos, args[0])
+		args = args[1:]
+	}
+}
+
+// packSlug turns a folder name into a pack id: "Kenney Platformer!" ->
+// "kenney-platformer".
+func packSlug(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		default:
+			if !dash {
+				b.WriteByte('-')
+				dash = true
+			}
+		}
+	}
+	id := strings.Trim(b.String(), "-")
+	if len(id) > 64 {
+		id = strings.Trim(id[:64], "-")
+	}
+	return id
+}
+
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
 }
 
 func assetsBalance(args []string) {
