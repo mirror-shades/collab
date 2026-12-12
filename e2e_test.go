@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -70,7 +71,22 @@ func (m *member) use(t *testing.T) *App {
 	return m.app
 }
 
-func (m *member) login() string { return m.app.snapshot().ForgeUser }
+// login is the forge login saved on m's own computer. It reads the file
+// rather than the app: member.use switches the process-wide COLLAB_CONFIG_DIR,
+// so an app's cached config follows whoever used it last, not its own member.
+func (m *member) login() string {
+	b, err := os.ReadFile(filepath.Join(m.cfgDir, "config.json"))
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		ForgeUser string `json:"forge_user"`
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return ""
+	}
+	return cfg.ForgeUser
+}
 
 func randHex(t *testing.T, n int) string {
 	t.Helper()
