@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -14,19 +16,37 @@ const (
 	createUnicodeEnvironment = 0x00000400
 )
 
+// comspec is cmd.exe's full path, when Windows says where it is.
+func comspec() string {
+	if root := os.Getenv("SystemRoot"); root != "" {
+		return filepath.Join(root, "System32", "cmd.exe")
+	}
+	return "cmd.exe"
+}
+
 // openTerminal opens a new console window in dir running command, and
 // leaves it open afterwards. The command line is handed to cmd.exe as is,
-// so it may use && and quotes.
+// so it may use && and quotes. terminal, when set, is the terminal program
+// to open it in instead of a plain console window; it may bring its own
+// arguments ("wt.exe", "alacritty -e").
 //
 // It calls CreateProcess itself rather than going through os/exec: Go
 // always hands a new process its standard input and output, the null
 // device when none are given, so the window would open but cmd.exe would
 // read and write nowhere: a blank window that ignores typing. Without
 // those handles the new console's own are used.
-func openTerminal(dir, command string, env []string) error {
-	shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
-	if os.Getenv("SystemRoot") == "" {
-		shell = "cmd.exe"
+func openTerminal(dir, command string, env []string, terminal string) error {
+	shell := comspec()
+	if t := strings.TrimSpace(terminal); t != "" {
+		argv := append(terminalArgv(t), shell, "/k", command)
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = dir
+		cmd.Env = env
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf("could not open %s: %v", t, err)
+		}
+		go cmd.Wait() // the terminal runs until the person closes it
+		return nil
 	}
 	line, err := syscall.UTF16PtrFromString(`cmd.exe /k "` + command + `"`)
 	if err != nil {

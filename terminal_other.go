@@ -32,15 +32,18 @@ var terminals = []struct {
 
 // openTerminal opens a new terminal window in dir running command (POSIX
 // shell syntax, so it may use && and quotes), and leaves it open afterwards.
-// $TERMINAL wins when set; otherwise the first emulator found is used.
-func openTerminal(dir, command string, env []string) error {
+// terminal, when set, is the terminal program (with its own arguments, such
+// as "kitty -e") to use; then $TERMINAL; otherwise the first emulator found.
+func openTerminal(dir, command string, env []string, terminal string) error {
 	script, err := terminalScript(dir, command, env, ".sh")
 	if err != nil {
 		return err
 	}
 
 	var argv []string
-	if t := strings.TrimSpace(os.Getenv("TERMINAL")); t != "" {
+	if t := strings.TrimSpace(terminal); t != "" {
+		argv = append(terminalArgv(t), script)
+	} else if t := strings.TrimSpace(os.Getenv("TERMINAL")); t != "" {
 		if p, err := exec.LookPath(t); err == nil {
 			argv = []string{p, "-e", script}
 		}
@@ -63,7 +66,7 @@ func openTerminal(dir, command string, env []string) error {
 	cmd.Env = env
 	if err := cmd.Start(); err != nil {
 		os.Remove(script)
-		return err
+		return fmt.Errorf("could not open %s: %v", argv[0], err)
 	}
 	go cmd.Wait()
 	return nil

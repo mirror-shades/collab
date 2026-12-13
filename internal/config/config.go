@@ -16,6 +16,7 @@ type Config struct {
 	GameDir   string `json:"game_dir"`
 	GodotPath string `json:"godot_path"`
 	Harness   string `json:"harness"`
+	Terminal  string `json:"terminal,omitempty"` // where BUILD opens the assistant, if not the system one
 	ForgeUser string `json:"forge_user,omitempty"`
 	ServerURL string `json:"server_url,omitempty"`
 	ForgeURL  string `json:"forge_url,omitempty"`

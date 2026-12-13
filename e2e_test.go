@@ -133,7 +133,7 @@ func TestE2E(t *testing.T) {
 	}
 	var builds []launched
 	orig := startTerminal
-	startTerminal = func(dir, line string, env []string) error {
+	startTerminal = func(dir, line string, env []string, terminal string) error {
 		builds = append(builds, launched{dir, line, env})
 		return nil
 	}
@@ -194,7 +194,7 @@ func TestE2E(t *testing.T) {
 		if err := app.JoinServer(link, ada.name); err != nil {
 			t.Fatalf("JoinServer: %v", err)
 		}
-		if err := app.SaveSetup("claude", ada.dev); err != nil {
+		if err := app.SaveSetup("claude", ada.dev, ""); err != nil {
 			t.Fatal(err)
 		}
 		s := app.GetSetup()
@@ -337,7 +337,7 @@ func TestE2E(t *testing.T) {
 		if err := app.JoinServer(newInvite(t), bob.name); err != nil {
 			t.Fatalf("JoinServer: %v", err)
 		}
-		if err := app.SaveSetup("opencode", bob.dev); err != nil {
+		if err := app.SaveSetup("opencode", bob.dev, ""); err != nil {
 			t.Fatal(err)
 		}
 		if bob.login() == ada.login() {

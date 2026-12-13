@@ -191,13 +191,13 @@ func TestProjectsAndComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	app = &App{}
-	if err := app.SaveSetup("claude", dev); err != nil {
+	if err := app.SaveSetup("claude", dev, " wt.exe "); err != nil {
 		t.Fatal(err)
 	}
-	if s := app.GetSetup(); !s.Joined || !s.Configured || s.Harness != "claude" || s.Name != "Sam" {
+	if s := app.GetSetup(); !s.Joined || !s.Configured || s.Harness != "claude" || s.Terminal != "wt.exe" || s.Name != "Sam" {
 		t.Fatalf("setup = %+v", s)
 	}
-	if err := app.SaveSetup("custom", dev); err == nil {
+	if err := app.SaveSetup("custom", dev, ""); err == nil {
 		t.Fatal("custom is no longer an assistant")
 	}
 
@@ -296,11 +296,15 @@ func TestAddTaskNeedsKindTitleAndDetails(t *testing.T) {
 func TestBuildRefreshesRulesAndSkill(t *testing.T) {
 	gameDir := t.TempDir()
 	t.Setenv("COLLAB_CONFIG_DIR", t.TempDir())
-	if err := (&config.Config{Name: "Sam", Harness: "gpt", GameDir: gameDir}).Save(); err != nil {
+	if err := (&config.Config{Name: "Sam", Harness: "gpt", GameDir: gameDir, Terminal: "wt.exe"}).Save(); err != nil {
 		t.Fatal(err)
 	}
 	orig := startTerminal
-	startTerminal = func(dir, line string, env []string) error { return nil }
+	var gotTerminal string
+	startTerminal = func(dir, line string, env []string, terminal string) error {
+		gotTerminal = terminal
+		return nil
+	}
 	t.Cleanup(func() { startTerminal = orig })
 
 	// a game from an older collab: its own rules, an old skill file
@@ -316,6 +320,9 @@ func TestBuildRefreshesRulesAndSkill(t *testing.T) {
 
 	if _, err := (&App{}).Build(""); err != nil {
 		t.Fatal(err)
+	}
+	if gotTerminal != "wt.exe" {
+		t.Errorf("BUILD opened in %q, want the setup's terminal", gotTerminal)
 	}
 	for _, name := range templates.Rules {
 		want, _ := templates.Read(name)

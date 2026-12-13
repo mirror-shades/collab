@@ -8,6 +8,7 @@
 
   let tools = $state([])
   let harness = $state('claude')
+  let terminal = $state('')
   let devDir = $state('')
   let error = $state('')
   let saving = $state(false)
@@ -51,6 +52,7 @@
     if (s.joined) name = s.name
     tools = s.tools
     harness = s.harness
+    terminal = s.terminal
     devDir = s.devDir
     joined = s.joined
     server = s.server
@@ -83,7 +85,7 @@
         joined = true
       }
       await api().SetName(name)
-      await api().SaveSetup(harness, devDir)
+      await api().SaveSetup(harness, devDir, terminal)
       if (!hadShortcut && shortcut) {
         try {
           await api().AddShortcut()
@@ -134,6 +136,9 @@
       <input aria-label="Games folder" bind:value={devDir} placeholder="Games folder" />
       <button class="btn" onclick={browse}>Browse</button>
     </div>
+
+    <input aria-label="Terminal" bind:value={terminal} placeholder="Terminal (optional)" />
+    <p class="hint">The command that opens your terminal, such as wt.exe, kitty -e or open -a iTerm. Empty uses the system one.</p>
 
     {#if joined && server}<span class="dim">{server}</span>{/if}
 

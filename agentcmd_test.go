@@ -169,13 +169,16 @@ func TestCommandKeepsWindowGame(t *testing.T) {
 	if code, _, e := runAgent(t, "", "setup", "name", "Alex"); code != 0 {
 		t.Fatalf("setup name: %s", e)
 	}
+	if code, _, e := runAgent(t, "", "setup", "terminal", "wt.exe"); code != 0 {
+		t.Fatalf("setup terminal: %s", e)
+	}
 	if me := window.Status().Me; me != "Alex" {
 		t.Errorf("the window still says %q", me)
 	}
 	if g := window.snapshot().GameDir; g != dir {
 		t.Errorf("the window's open game moved to %q", g)
 	}
-	if cfg, _ := config.Load(); cfg.GameDir != dir || cfg.Name != "Alex" {
+	if cfg, _ := config.Load(); cfg.GameDir != dir || cfg.Name != "Alex" || cfg.Terminal != "wt.exe" {
 		t.Errorf("saved config = %+v", cfg)
 	}
 }

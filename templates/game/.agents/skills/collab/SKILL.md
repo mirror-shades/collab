@@ -47,7 +47,7 @@ Every example below is bash; in PowerShell write it the same way as above.
 | Projects: Add a game | `games inspect <folder>`, then `games add <folder> [--name "Name"] [--description "text"] [--leave folder]...` |
 | Projects: Restore | `games restore <game>` |
 | Profile | `profile` |
-| Setup | `setup show`, `setup check`, `setup name "Name"`, `setup assistant <id>`, `setup folder <dir>`, `setup install git\|lfs`, `setup shortcut` |
+| Setup | `setup show`, `setup check`, `setup name "Name"`, `setup assistant <id>`, `setup terminal <cmd>`, `setup folder <dir>`, `setup install git\|lfs`, `setup shortcut` |
 | the invite screen | `join <invite> ["name"]`, `join --check <invite>` |
 | the gear's reset | `setup reset --yes` |
 | the update banner | `app version`, `app update` |

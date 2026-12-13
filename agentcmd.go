@@ -33,8 +33,8 @@ import (
 //	collab games inspect <folder> | add <folder> [--name N] [--description D] [--leave F]...
 //	collab games restore <game>
 //	collab profile
-//	collab setup show | check | name "Name" | assistant <id> | folder <dir>
-//	collab setup install git|lfs | shortcut | reset --yes
+//	collab setup show | check | name "Name" | assistant <id> | terminal <cmd>
+//	collab setup folder <dir> | install git|lfs | shortcut | reset --yes
 //	collab join <invite> ["name"] | join --check <invite>
 //	collab app version | update
 //
@@ -61,7 +61,7 @@ const agentUsage = `usage: collab <command> (the collab skill has them all)
   games list | download <game> | new "Name" 2d|3d ["description"] | inspect <folder>
   games add <folder> [--name "Name"] [--description "text"] [--leave folder]... | restore <game>
   profile
-  setup show | check | name "Name" | assistant <id> | folder <dir> | install git|lfs | shortcut | reset --yes
+  setup show | check | name "Name" | assistant <id> | terminal <cmd> | folder <dir> | install git|lfs | shortcut | reset --yes
   join <invite> ["name"] | join --check <invite>
   app version | update
 Add --json to print what a command reads as JSON.`
@@ -681,6 +681,7 @@ type AgentSetup struct {
 	Name       string   `json:"name"`
 	Assistant  string   `json:"assistant"`
 	Assistants []string `json:"assistants"`
+	Terminal   string   `json:"terminal"`
 	DevFolder  string   `json:"devFolder"`
 	Server     string   `json:"server"`
 	Joined     bool     `json:"joined"`
@@ -689,7 +690,7 @@ type AgentSetup struct {
 }
 
 func (c *agentCmd) setup() error {
-	const usage = `setup show | check | name "Name" | assistant <id> | folder <dir> | install git|lfs | shortcut | reset --yes`
+	const usage = `setup show | check | name "Name" | assistant <id> | terminal <cmd> | folder <dir> | install git|lfs | shortcut | reset --yes`
 	if len(c.args) == 0 {
 		return fmt.Errorf("usage: collab %s", usage)
 	}
@@ -701,8 +702,8 @@ func (c *agentCmd) setup() error {
 			return err
 		}
 		s := AgentSetup{
-			Name: cur.Name, Assistant: cur.Harness, DevFolder: cur.DevDir, Server: cur.Server,
-			Joined: cur.Joined, Needs: c.a.Requirements(), Version: Version,
+			Name: cur.Name, Assistant: cur.Harness, Terminal: cur.Terminal, DevFolder: cur.DevDir,
+			Server: cur.Server, Joined: cur.Joined, Needs: c.a.Requirements(), Version: Version,
 		}
 		for _, t := range cur.Tools {
 			s.Assistants = append(s.Assistants, t.ID)
@@ -710,7 +711,11 @@ func (c *agentCmd) setup() error {
 		return c.out(s, func() {
 			w := c.stdout
 			if sub == "show" {
-				fmt.Fprintf(w, "Name: %s\nAssistant: %s (choices: %s)\nDev folder: %s\n", s.Name, s.Assistant, strings.Join(s.Assistants, ", "), s.DevFolder)
+				fmt.Fprintf(w, "Name: %s\nAssistant: %s (choices: %s)\n", s.Name, s.Assistant, strings.Join(s.Assistants, ", "))
+				if s.Terminal != "" {
+					fmt.Fprintf(w, "Terminal: %s\n", s.Terminal)
+				}
+				fmt.Fprintf(w, "Dev folder: %s\n", s.DevFolder)
 				if s.Joined {
 					fmt.Fprintf(w, "Studio server: %s\n", s.Server)
 				} else {
@@ -740,7 +745,7 @@ func (c *agentCmd) setup() error {
 		if err := c.want(args, 1, 1, "setup assistant <id>"); err != nil {
 			return err
 		}
-		if err := c.a.SaveSetup(args[0], cur.DevDir); err != nil {
+		if err := c.a.SaveSetup(args[0], cur.DevDir, cur.Terminal); err != nil {
 			var ids []string
 			for _, t := range cur.Tools {
 				ids = append(ids, t.ID)
@@ -757,10 +762,23 @@ func (c *agentCmd) setup() error {
 		if err != nil {
 			return err
 		}
-		if err := c.a.SaveSetup(cur.Harness, dir); err != nil {
+		if err := c.a.SaveSetup(cur.Harness, dir, cur.Terminal); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.stdout, "Games now go in %s.\n", dir)
+		return nil
+	case "terminal":
+		if err := c.want(args, 1, 1, "setup terminal <cmd>"); err != nil {
+			return err
+		}
+		if err := c.a.SaveSetup(cur.Harness, cur.DevDir, args[0]); err != nil {
+			return err
+		}
+		if t := strings.TrimSpace(args[0]); t != "" {
+			fmt.Fprintf(c.stdout, "BUILD opens in %s.\n", t)
+		} else {
+			fmt.Fprintln(c.stdout, "BUILD opens in the system terminal.")
+		}
 		return nil
 	case "install":
 		if err := c.want(args, 1, 1, "setup install git|lfs"); err != nil {

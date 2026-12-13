@@ -80,7 +80,7 @@ func (a *App) InstallGit() (string, error) {
 		return "Opened the Git download page. Install it, then press Check again.", nil
 	}
 	home, _ := os.UserHomeDir()
-	if err := openTerminal(home, line, os.Environ()); err != nil {
+	if err := openTerminal(home, line, os.Environ(), a.snapshot().Terminal); err != nil {
 		return "", err
 	}
 	return "Installing Git in a new window. When it says it is done, press Check again.", nil
@@ -115,7 +115,7 @@ func (a *App) InstallLFS() (string, error) {
 		return "Opened the Git LFS download page. Install it, then press Check again.", nil
 	}
 	home, _ := os.UserHomeDir()
-	if err := openTerminal(home, line, os.Environ()); err != nil {
+	if err := openTerminal(home, line, os.Environ(), a.snapshot().Terminal); err != nil {
 		return "", err
 	}
 	return "Installing Git LFS in a new window. When it says it is done, press Check again.", nil

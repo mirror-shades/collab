@@ -192,6 +192,7 @@ func personName(cfg *config.Config) string {
 type Setup struct {
 	Tools      []game.Tool `json:"tools"`
 	Harness    string      `json:"harness"`
+	Terminal   string      `json:"terminal"` // optional: the terminal BUILD opens in
 	DevDir     string      `json:"devDir"`
 	Configured bool        `json:"configured"`
 	Joined     bool        `json:"joined"` // has an account on the studio server
@@ -207,6 +208,7 @@ func (a *App) GetSetup() Setup {
 	s := Setup{
 		Tools:      game.Tools(),
 		Harness:    cfg.Harness,
+		Terminal:   cfg.Terminal,
 		DevDir:     cfg.DevDir,
 		Configured: joined(cfg) && known && cfg.DevDir != "",
 		Joined:     joined(cfg),
@@ -293,8 +295,9 @@ func existingDir(dir string) string {
 	return ""
 }
 
-// SaveSetup stores the assistant and dev folder.
-func (a *App) SaveSetup(harness, devDir string) error {
+// SaveSetup stores the assistant, the terminal BUILD opens it in (optional)
+// and the dev folder.
+func (a *App) SaveSetup(harness, devDir, terminal string) error {
 	devDir = strings.TrimSpace(devDir)
 	if devDir == "" {
 		return fmt.Errorf("choose a dev folder")
@@ -308,6 +311,7 @@ func (a *App) SaveSetup(harness, devDir string) error {
 	}
 	return a.change(func(cfg *config.Config) {
 		cfg.Harness = t.ID
+		cfg.Terminal = strings.TrimSpace(terminal)
 		cfg.DevDir = devDir
 	})
 }
@@ -801,7 +805,7 @@ func (a *App) Build(taskID string) (string, error) {
 
 	env := append(os.Environ(), "PATH="+game.PathWithExtras())
 	env = append(env, game.HarnessEnv(cfg, personName(cfg), taskID)...)
-	if err := startTerminal(cfg.GameDir, line, env); err != nil {
+	if err := startTerminal(cfg.GameDir, line, env, cfg.Terminal); err != nil {
 		return "", err
 	}
 	return msg, nil
