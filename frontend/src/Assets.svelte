@@ -387,6 +387,11 @@
 <div class="art">
   <aside>
     <div class="form">
+      <div class="modes" role="tablist" aria-label="Which assets">
+        <button role="tab" aria-selected={mode === 'made'} class:on={mode === 'made'} onclick={() => { mode = 'made'; selectedId = '' }}>Made in this game</button>
+        <button role="tab" aria-selected={mode === 'library'} class:on={mode === 'library'} onclick={showLibrary}>Studio library</button>
+      </div>
+
       <div class="kinds" role="radiogroup" aria-label="What to make">
         {#each kinds as k (k.id)}
           <button role="radio" aria-checked={kind === k.id} class:on={kind === k.id} onclick={() => pickKind(k.id)}>{k.label}</button>
@@ -516,11 +521,6 @@
         </button>
       </div>
     {/if}
-
-    <div class="modes" role="tablist" aria-label="Which assets">
-      <button role="tab" aria-selected={mode === 'made'} class:on={mode === 'made'} onclick={() => { mode = 'made'; selectedId = '' }}>Made in this game</button>
-      <button role="tab" aria-selected={mode === 'library'} class:on={mode === 'library'} onclick={showLibrary}>Studio library</button>
-    </div>
 
     {#if mode === 'library'}
       {#if libraryMessage}
@@ -782,7 +782,6 @@
   .modes {
     display: flex;
     gap: 2px;
-    margin-bottom: 20px;
   }
 
   .modes button {
