@@ -76,40 +76,44 @@
   let publishing = $state(false)
   let libSearch = $state('')
   let libKind = $state('')
-
-  // the kinds the library actually holds, in the form's order
-  const libraryKindList = $derived(KINDS.map((k) => k.id).filter((id) => library.some((i) => i.kind === id)))
-  const shownLibrary = $derived(
-    library.filter((it) => {
-      if (libKind && it.kind !== libKind) return false
-      const q = libSearch.trim().toLowerCase()
-      if (!q) return true
-      return [it.name, it.description, it.by, it.game].some((s) => (s ?? '').toLowerCase().includes(q))
-    })
-  )
+  let searchTimer = 0
+  let searchSeq = 0
 
   const kindFolder = (k) => KINDS.find((x) => x.id === k)?.folder ?? 'assets/art'
   const fileURL = (f) =>
     `data:${{ png: 'image/png', wav: 'audio/wav', ogg: 'audio/ogg', mp3: 'audio/mpeg' }[f.ext] ?? 'application/octet-stream'};base64,${f.data}`
   const thumbURL = (it) => (it.thumb ? `data:image/png;base64,${it.thumb}` : '')
 
-  async function loadLibrary() {
+  async function loadLibrary(q = libSearch, k = libKind) {
+    const seq = ++searchSeq
     libraryLoading = true
     libraryMessage = ''
     try {
-      library = (await api().LibraryList()) ?? []
+      const found = (await api().LibraryList(q.trim(), k)) ?? []
+      if (seq !== searchSeq) return
+      library = found
     } catch (e) {
+      if (seq !== searchSeq) return
       library = []
       libraryMessage = errText(e)
     } finally {
-      libraryLoading = false
+      if (seq === searchSeq) libraryLoading = false
     }
   }
+
+  // search the studio library as you type; the server ranks the matches
+  $effect(() => {
+    const q = libSearch
+    const k = libKind
+    if (mode !== 'library') return
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => loadLibrary(q, k), 250)
+    return () => clearTimeout(searchTimer)
+  })
 
   function showLibrary() {
     mode = 'library'
     selectedId = ''
-    if (!library.length) loadLibrary()
   }
 
   function selectLibrary(id) {
@@ -582,13 +586,13 @@
           <input bind:value={libSearch} placeholder="Search the library" aria-label="Search the library" />
           <select bind:value={libKind} aria-label="Filter by kind">
             <option value="">Any kind</option>
-            {#each libraryKindList as k (k)}
-              <option value={k}>{kindLabel(k)}</option>
+            {#each kinds as k (k.id)}
+              <option value={k.id}>{k.label}</option>
             {/each}
           </select>
         </div>
         <div class="gallery">
-          {#each shownLibrary as it (it.id)}
+          {#each library as it (it.id)}
             <button class="tile" onclick={() => selectLibrary(it.id)}>
               <span class="thumb">
                 {#if thumbURL(it)}
@@ -605,8 +609,8 @@
           {:else}
             <p class="empty">
               {libraryLoading
-                ? 'Reading the library...'
-                : library.length
+                ? 'Searching the library...'
+                : libSearch.trim() || libKind
                   ? 'Nothing matches.'
                   : 'The studio library is empty. Share something from an asset made here.'}
             </p>

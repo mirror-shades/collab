@@ -22,15 +22,23 @@ func TestLibrarySharePickAndCommands(t *testing.T) {
 	if err != nil || shared.ID == "" || shared.Name != "knight" || shared.Kind != "image" {
 		t.Fatalf("publish: %+v %v", shared, err)
 	}
-	list, err := a.LibraryList()
+	list, err := a.LibraryList("", "")
 	if err != nil || len(list) != 1 || len(list[0].Thumb) == 0 || list[0].Files[0].Data != nil {
 		t.Fatalf("list: %+v %v", list, err)
 	}
 	if _, err := a.LibraryPublish(item.ID); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ := a.LibraryList(); len(list) != 2 {
+	if list, _ := a.LibraryList("", ""); len(list) != 2 {
 		t.Fatalf("published twice: %d", len(list))
+	}
+	for _, c := range []struct {
+		q, kind string
+		want    int
+	}{{"knight", "", 2}, {"", "sound", 0}, {"", "image", 2}, {"zzz", "", 0}} {
+		if list, err := a.LibraryList(c.q, c.kind); err != nil || len(list) != c.want {
+			t.Errorf("LibraryList(%q, %q) = %d, %v; want %d", c.q, c.kind, len(list), err, c.want)
+		}
 	}
 
 	one, err := a.LibraryShow(shared.ID)
@@ -79,7 +87,7 @@ func TestLibrarySharePickAndCommands(t *testing.T) {
 	if err := a.LibraryRemove(shared.ID); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ := a.LibraryList(); len(list) != 2 {
+	if list, _ := a.LibraryList("", ""); len(list) != 2 {
 		t.Fatalf("after remove: %d", len(list))
 	}
 	if code, _, e := runAgent(t, "", "asset", "library", "remove", shared.ID); code == 0 {

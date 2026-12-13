@@ -61,15 +61,17 @@ func fromLibraryList(items []art.LibraryItem) []LibraryItem {
 	return out
 }
 
-// LibraryList is the shared library, newest first, for the Assets tab.
-func (a *App) LibraryList() ([]LibraryItem, error) {
+// LibraryList searches the shared library for the Assets tab: q matches
+// words across name, kind, description, author, game and settings, and kind
+// narrows to one asset kind. Both may be empty for everything, newest first.
+func (a *App) LibraryList(q, kind string) ([]LibraryItem, error) {
 	c, err := a.artClient()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	items, err := c.Library(ctx)
+	items, err := c.Library(ctx, strings.TrimSpace(q), strings.TrimSpace(kind))
 	if err != nil {
 		return nil, err
 	}
