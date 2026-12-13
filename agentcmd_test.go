@@ -10,6 +10,7 @@ import (
 
 	"collab/internal/config"
 	"collab/internal/tasks"
+	"collab/templates"
 )
 
 // runAgent runs `collab <args...>` as the assistant would.
@@ -239,6 +240,26 @@ func TestAgentHelpAndUsage(t *testing.T) {
 		_, _, e := runAgent(t, "", name, "--no-such-flag", "x", "y", "z")
 		if strings.Contains(e, "unknown command") {
 			t.Errorf("%s is routed but not handled", name)
+		}
+	}
+}
+
+// The collab skill is the assistant's only reference for these commands,
+// so each one main routes here has a row in it.
+func TestSkillListsEveryCommand(t *testing.T) {
+	b, err := templates.Read(templates.SkillDirs[0] + "/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := string(b)
+	for name := range agentCommands {
+		if name != "help" && !strings.Contains(skill, "`"+name) {
+			t.Errorf("the collab skill does not show `%s`", name)
+		}
+	}
+	for _, name := range []string{"task list", "task show", "task add", "task comment", "task assign", "task done", "asset ..."} {
+		if !strings.Contains(skill, name) {
+			t.Errorf("the collab skill does not show %s", name)
 		}
 	}
 }

@@ -17,8 +17,8 @@ import (
 )
 
 // The assistant can't press the window's buttons, so everything the window
-// does has a command too. AGENTS.md (templates/game) documents them all for
-// the assistant; keep the two in step. `collab task` is in assistant.go and
+// does has a command too. The collab skill (templates/game/.agents/skills/
+// collab) documents them all for the assistant; keep the two in step. `collab task` is in assistant.go and
 // `collab asset` in assetcmd.go; the rest is here:
 //
 //	collab help
@@ -48,7 +48,7 @@ var agentCommands = map[string]bool{
 	"setup": true, "join": true, "app": true,
 }
 
-const agentUsage = `usage: collab <command> (AGENTS.md has them all)
+const agentUsage = `usage: collab <command> (the collab skill has them all)
   help
   status | play | update | history [N] | submit ["title"] [-] | build [task]
   task list [--all] | show [id] | add "title" [-] [--bug|--feature] | comment [id] "text"|-

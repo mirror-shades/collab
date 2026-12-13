@@ -463,7 +463,7 @@ func copyGameFile(from, to string) error {
 // name, the description and where the game's own design notes are.
 func adoptGame(dir, title, description string) error {
 	var notes []string
-	for _, name := range templates.Rules {
+	for _, name := range templates.Instructions {
 		p := filepath.Join(dir, name)
 		b, err := os.ReadFile(p)
 		if err != nil {

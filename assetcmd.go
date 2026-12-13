@@ -18,8 +18,8 @@ import (
 	"collab/internal/fal"
 )
 
-// `collab asset ...` makes pixel art for the assistant (AGENTS.md
-// documents it). The studio server holds the Pixel Lab key and pays; the
+// `collab asset ...` makes pixel art for the assistant (the collab
+// skill's assets.md documents it). The studio server holds the Pixel Lab key and pays; the
 // app signs in with the member's own forge token, waits for the art and
 // saves it under assets/generated/ in the game:
 //
@@ -81,7 +81,7 @@ type assetCmd struct {
 }
 
 func runAssetCommand(args []string, stdout, stderr io.Writer) int {
-	usage := `usage: collab asset status | image | character | animate | tileset | edit | unzoom | sound | music | voice | drafts | add | stop | discard | library (see AGENTS.md)`
+	usage := `usage: collab asset status | image | character | animate | tileset | edit | unzoom | sound | music | voice | drafts | add | stop | discard | library (see the collab skill)`
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "collab: "+format+"\n", a...)
 		return code

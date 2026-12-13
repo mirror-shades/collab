@@ -25,7 +25,7 @@ friend's PC                                 server
 ```
 main.go, app.go, actions.go the app (Wails): its Go side
 assistant.go, assetcmd.go,  `collab task|asset|...`: every action of the window as a
-  agentcmd.go               command, for the assistant (documented in templates/game/AGENTS.md)
+  agentcmd.go               command, for the assistant (documented in the collab skill)
 frontend/                   the app's window (Svelte); dist/ is embedded
 build/                      icon, manifest and version info for the exe
 internal/config             settings in %AppData%\collab
@@ -39,7 +39,7 @@ internal/fal                fal.ai API client: sound effects, music, voices (ser
 internal/forge             minimal Forgejo API client (PR + merge)
 internal/server             the join, game-settings and shared asset library endpoints, invite store, forge client
 cmd/collab-server           the server binary
-templates/game              AGENTS.md (+ CLAUDE.md), GAME.md, .gitignore, .gitattributes
+templates/game              AGENTS.md (+ CLAUDE.md), the collab skill (.agents/skills/collab), GAME.md, .gitignore, .gitattributes
 docs/join-api.md            the join contract
 ```
 
@@ -159,9 +159,11 @@ BUILD puts the program's path in `COLLAB_APP`): `status`, `play`,
 art and sound, the Assets tab's drafts, and the studio's shared library),
 `game ...` (the gear),
 `games ...` (Projects), `profile`, `setup ...`, `join` and `app ...`.
-Each takes `--json`. The game's `AGENTS.md` is their reference and says
-when the assistant may use each; keep it in step with `agentcmd.go` when
-the window gains a button. A command works on the game it runs in and
+Each takes `--json`. The collab skill (`templates/game/.agents/skills/collab`,
+which the launcher writes to `.agents/skills/` and `.claude/skills/` in every
+game) is their reference and says when the assistant may use each; keep it in
+step with `agentcmd.go` when the window gains a button. `AGENTS.md` keeps only
+the house rules: Codex reads at most 32 KiB of it, and a test holds it to 24. A command works on the game it runs in and
 leaves the window's open game alone; settings it changes (a name, a
 refreshed token) reach the open window, which reads the config again when
 it changes on disk.

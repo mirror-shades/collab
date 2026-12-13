@@ -11,7 +11,7 @@ import (
 )
 
 // The assistant that BUILD opens can't use the window, so the app answers
-// commands of its own for it (AGENTS.md documents them; the launcher puts
+// commands of its own for it (the collab skill documents them; the launcher puts
 // this executable in COLLAB_APP). These are the task board's:
 //
 //	collab task list [--all]         the board: open tasks, or every one
@@ -23,7 +23,7 @@ import (
 //	collab task done [id]            mark a task finished
 //
 // Without an id they work on the task the assistant was opened for
-// (COLLAB_TASK); AGENTS.md says when the assistant may touch others. done
+// (COLLAB_TASK); the collab skill says when the assistant may touch others. done
 // is the assistant's to call: SUBMIT sends whatever is on the branch,
 // which may be several tasks or part of one, so it can't tell when a task
 // is finished. Every command takes --json.

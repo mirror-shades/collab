@@ -42,7 +42,7 @@ func TestRefreshUpdatesOnlyTheRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(wrote) != 2 { // AGENTS.md was old, CLAUDE.md missing
+	if len(wrote) != len(Rules) { // AGENTS.md was old, the rest missing
 		t.Fatalf("wrote %v", wrote)
 	}
 	want, _ := Game.ReadFile("game/AGENTS.md")
@@ -127,5 +127,70 @@ func TestAttributesMatchAnyCase(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+// Every assistant finds the collab skill: Codex and OpenCode in
+// .agents/skills, Claude Code in .claude/skills, the same files in both.
+func TestRefreshWritesTheSkillForEveryAssistant(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Refresh(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range skillFiles {
+		want, err := Game.ReadFile("game/.agents/skills/collab/" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range SkillDirs {
+			b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(d), f))
+			if err != nil || string(b) != string(want) {
+				t.Errorf("%s/%s is not the skill's (%v)", d, f, err)
+			}
+		}
+	}
+}
+
+// Codex reads at most 32 KiB of AGENTS.md and drops the rest without a
+// word, so the house rules must stay well under it: the launcher's
+// reference belongs in the collab skill.
+func TestRulesFitCodex(t *testing.T) {
+	const limit = 32 << 10
+	b, err := Game.ReadFile("game/AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > limit*3/4 {
+		t.Errorf("AGENTS.md is %d bytes; keep it under %d (Codex stops reading at %d). Move reference material into the collab skill.", len(b), limit*3/4, limit)
+	}
+}
+
+// The skill's front matter is what an assistant sees before loading it:
+// a name matching its folder and a description, as plain YAML.
+func TestSkillFrontMatter(t *testing.T) {
+	b, err := Read(SkillDirs[0] + "/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, ok := strings.Cut(strings.TrimPrefix(string(b), "---\n"), "\n---\n")
+	if !ok || !strings.HasPrefix(string(b), "---\n") {
+		t.Fatal("SKILL.md has no front matter")
+	}
+	fields := map[string]string{}
+	for _, line := range strings.Split(head, "\n") {
+		k, v, ok := strings.Cut(line, ": ")
+		if !ok {
+			t.Fatalf("front matter line %q is not key: value", line)
+		}
+		if strings.Contains(v, ": ") {
+			t.Errorf("%s has \": \" in it, which YAML reads as a mapping", k)
+		}
+		fields[k] = v
+	}
+	if fields["name"] != "collab" {
+		t.Errorf("name is %q, want collab (its folder)", fields["name"])
+	}
+	if d := fields["description"]; d == "" || len(d) > 1024 {
+		t.Errorf("description is %d characters; it must be 1 to 1024", len(d))
 	}
 }

@@ -12,17 +12,63 @@ import (
 )
 
 // Game is the templates/game folder: the assistant rules (AGENTS.md, with
-// CLAUDE.md pointing at it), the design doc, and git settings.
+// CLAUDE.md pointing at it), the collab skill, the design doc, and git
+// settings.
 //
 //go:embed all:game
 var Game embed.FS
 
-// Files are the templates, by name.
-var Files = []string{"AGENTS.md", "CLAUDE.md", "GAME.md", ".gitignore", ".gitattributes"}
+// Instructions are the rules files an assistant reads as it starts: the
+// house rules, in AGENTS.md (Codex, OpenCode), and CLAUDE.md pointing at it
+// (Claude Code).
+var Instructions = []string{"AGENTS.md", "CLAUDE.md"}
+
+// SkillDirs are where the collab skill goes in a game, the reference for
+// the launcher's commands that AGENTS.md points at: .agents/skills for
+// Codex and OpenCode, .claude/skills for Claude Code. The template keeps
+// one copy, in the first.
+var SkillDirs = []string{".agents/skills/collab", ".claude/skills/collab"}
+
+// skillFiles are the collab skill's files, in each of SkillDirs.
+var skillFiles = []string{"SKILL.md", "assets.md"}
 
 // Rules are the templates that belong to collab rather than to the game:
-// the house rules every game's assistant follows. Refresh keeps them current.
-var Rules = []string{"AGENTS.md", "CLAUDE.md"}
+// the house rules and the collab skill, by their path in a game folder
+// (with / separators). Refresh keeps them current.
+var Rules = rules()
+
+// Files are the templates, by their path in a game folder.
+var Files = append(rules(), "GAME.md", ".gitignore", ".gitattributes")
+
+func rules() []string {
+	r := slices.Clone(Instructions)
+	for _, dir := range SkillDirs {
+		for _, f := range skillFiles {
+			r = append(r, dir+"/"+f)
+		}
+	}
+	return r
+}
+
+// Read returns the template for name, its path in a game folder. Every
+// skill folder gets the one copy of the skill.
+func Read(name string) ([]byte, error) {
+	for _, dir := range SkillDirs[1:] {
+		if rest, ok := strings.CutPrefix(name, dir+"/"); ok {
+			name = SkillDirs[0] + "/" + rest
+		}
+	}
+	return Game.ReadFile("game/" + name)
+}
+
+// write puts b at name in dir, making its folders.
+func write(dir, name string, b []byte) error {
+	dest := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(dest, b, 0o644)
+}
 
 // Refresh brings the rules files in dir up to this version of collab,
 // rewriting any that differ (line endings aside: git may have checked them
@@ -30,16 +76,16 @@ var Rules = []string{"AGENTS.md", "CLAUDE.md"}
 // own files (GAME.md and the git settings) are never touched.
 func Refresh(dir string) (wrote []string, err error) {
 	for _, name := range Rules {
-		want, err := Game.ReadFile("game/" + name)
+		want, err := Read(name)
 		if err != nil {
 			return wrote, fmt.Errorf("missing template %s: %v", name, err)
 		}
-		dest := filepath.Join(dir, name)
+		dest := filepath.Join(dir, filepath.FromSlash(name))
 		if have, err := os.ReadFile(dest); err == nil &&
 			bytes.Equal(bytes.ReplaceAll(have, []byte("\r\n"), []byte("\n")), want) {
 			continue
 		}
-		if err := os.WriteFile(dest, want, 0o644); err != nil {
+		if err := write(dir, name, want); err != nil {
 			return wrote, fmt.Errorf("could not write %s: %v", name, err)
 		}
 		wrote = append(wrote, name)
@@ -58,8 +104,8 @@ var Merged = []string{".gitignore", ".gitattributes"}
 // changed.
 func Copy(dir string) (wrote []string, err error) {
 	for _, name := range Files {
-		dest := filepath.Join(dir, name)
-		b, err := Game.ReadFile("game/" + name)
+		dest := filepath.Join(dir, filepath.FromSlash(name))
+		b, err := Read(name)
 		if err != nil {
 			return wrote, fmt.Errorf("missing template %s: %v", name, err)
 		}
@@ -73,7 +119,7 @@ func Copy(dir string) (wrote []string, err error) {
 			}
 			b = merged
 		}
-		if err := os.WriteFile(dest, b, 0o644); err != nil {
+		if err := write(dir, name, b); err != nil {
 			return wrote, fmt.Errorf("could not write %s: %v", name, err)
 		}
 		wrote = append(wrote, name)

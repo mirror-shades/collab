@@ -128,6 +128,11 @@ func TestAddGame(t *testing.T) {
 	if read("AGENTS.md") != string(rules) {
 		t.Error("AGENTS.md should be collab's rules")
 	}
+	for _, dir := range templates.SkillDirs {
+		if read(dir+"/SKILL.md") == "" {
+			t.Errorf("the game has no collab skill in %s", dir)
+		}
+	}
 	doc := read("GAME.md")
 	for _, want := range []string{"# Orb Walk", "A lane game.", "design.md", "res://scenes/menu.tscn",
 		notesHeading, "Run tools/check.gd before committing.", "### House rules"} {
