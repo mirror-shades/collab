@@ -223,7 +223,7 @@ func TestE2E(t *testing.T) {
 			t.Fatalf("NewGame: %v", err)
 		}
 		gameURL = p.CloneURL
-		for _, f := range []string{"project.godot", "GAME.md", "AGENTS.md"} {
+		for _, f := range []string{"project.godot", "GAME.md", "AGENTS.md", ".agents/skills/collab/SKILL.md", ".claude/skills/collab/SKILL.md"} {
 			if _, err := os.Stat(filepath.Join(p.Dir, f)); err != nil {
 				t.Errorf("%s: %v", f, err)
 			}

@@ -3,6 +3,7 @@ package templates
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -192,5 +193,58 @@ func TestSkillFrontMatter(t *testing.T) {
 	}
 	if d := fields["description"]; d == "" || len(d) > 1024 {
 		t.Errorf("description is %d characters; it must be 1 to 1024", len(d))
+	}
+}
+
+// The skill's folders belong to collab: what it no longer ships goes, and
+// the game's own skills stay.
+func TestRefreshTakesOutStaleSkillFiles(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name string) string {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale := put(SkillDirs[0] + "/old-commands.md")
+	nested := put(SkillDirs[1] + "/refs/gone.md")
+	own := put(".claude/skills/level-design/SKILL.md")
+
+	changed, err := Refresh(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{stale, nested} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s is still there", p)
+		}
+	}
+	if _, err := os.Stat(own); err != nil {
+		t.Error("the game's own skill was taken out")
+	}
+	if !slices.Contains(changed, SkillDirs[0]+"/old-commands.md") {
+		t.Errorf("changed = %v, want the stale file reported", changed)
+	}
+}
+
+// One file that can't be written doesn't keep the others old.
+func TestRefreshCarriesOnPastAFailure(t *testing.T) {
+	dir := t.TempDir()
+	// a folder where AGENTS.md should be: it can't be written
+	if err := os.Mkdir(filepath.Join(dir, "AGENTS.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := Refresh(dir)
+	if err == nil || !strings.Contains(err.Error(), "AGENTS.md") {
+		t.Errorf("err = %v, want AGENTS.md named", err)
+	}
+	for _, d := range SkillDirs {
+		if !slices.Contains(changed, d+"/SKILL.md") {
+			t.Errorf("%s/SKILL.md was not written: %v", d, changed)
+		}
 	}
 }

@@ -4,7 +4,9 @@ package templates
 import (
 	"bytes"
 	"embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,8 +31,23 @@ var Instructions = []string{"AGENTS.md", "CLAUDE.md"}
 // one copy, in the first.
 var SkillDirs = []string{".agents/skills/collab", ".claude/skills/collab"}
 
-// skillFiles are the collab skill's files, in each of SkillDirs.
-var skillFiles = []string{"SKILL.md", "assets.md"}
+// skillFiles are the collab skill's files, in each of SkillDirs, by their
+// path in it: whatever the template's skill folder holds, so a file added
+// there reaches every game without another list to keep in step.
+var skillFiles = func() []string {
+	root := "game/" + SkillDirs[0]
+	var files []string
+	err := fs.WalkDir(Game, root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, strings.TrimPrefix(p, root+"/"))
+		}
+		return err
+	})
+	if err != nil || !slices.Contains(files, "SKILL.md") {
+		panic(fmt.Sprintf("templates: the collab skill is missing from %s: %v", root, err))
+	}
+	return files
+}()
 
 // Rules are the templates that belong to collab rather than to the game:
 // the house rules and the collab skill, by their path in a game folder
@@ -70,15 +87,20 @@ func write(dir, name string, b []byte) error {
 	return os.WriteFile(dest, b, 0o644)
 }
 
-// Refresh brings the rules files in dir up to this version of collab,
-// rewriting any that differ (line endings aside: git may have checked them
-// out with CRLF) or are missing. It reports which ones it wrote. The game's
-// own files (GAME.md and the git settings) are never touched.
-func Refresh(dir string) (wrote []string, err error) {
+// Refresh brings the rules files in dir, the house rules and the collab
+// skill, up to this version of collab: it rewrites any that differ (line
+// endings aside: git may have checked them out with CRLF) or are missing,
+// and takes out files an older collab put in the skill's folders that this
+// one no longer has. It reports which ones it wrote or took out. One file
+// it can't write doesn't stop the rest. The game's own files (GAME.md, the
+// git settings, its other skills) are never touched.
+func Refresh(dir string) (changed []string, err error) {
+	var errs []error
 	for _, name := range Rules {
 		want, err := Read(name)
 		if err != nil {
-			return wrote, fmt.Errorf("missing template %s: %v", name, err)
+			errs = append(errs, fmt.Errorf("missing template %s: %v", name, err))
+			continue
 		}
 		dest := filepath.Join(dir, filepath.FromSlash(name))
 		if have, err := os.ReadFile(dest); err == nil &&
@@ -86,11 +108,30 @@ func Refresh(dir string) (wrote []string, err error) {
 			continue
 		}
 		if err := write(dir, name, want); err != nil {
-			return wrote, fmt.Errorf("could not write %s: %v", name, err)
+			errs = append(errs, fmt.Errorf("could not write %s: %v", name, err))
+			continue
 		}
-		wrote = append(wrote, name)
+		changed = append(changed, name)
 	}
-	return wrote, nil
+	for _, skill := range SkillDirs {
+		root := filepath.Join(dir, filepath.FromSlash(skill))
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil // a missing folder has nothing stale in it
+			}
+			rel, _ := filepath.Rel(root, p)
+			if slices.Contains(skillFiles, filepath.ToSlash(rel)) {
+				return nil
+			}
+			if err := os.Remove(p); err != nil {
+				errs = append(errs, fmt.Errorf("could not remove %s: %v", p, err))
+				return nil
+			}
+			changed = append(changed, skill+"/"+filepath.ToSlash(rel))
+			return nil
+		})
+	}
+	return changed, errors.Join(errs...)
 }
 
 // Merged are the git settings. A game that already has its own keeps them,

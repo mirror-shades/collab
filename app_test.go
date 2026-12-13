@@ -14,6 +14,7 @@ import (
 
 	"collab/internal/config"
 	"collab/internal/game"
+	"collab/templates"
 )
 
 // fakeBoard is a forge whose only repository, studio/game, has an issue
@@ -287,5 +288,42 @@ func TestAddTaskNeedsKindTitleAndDetails(t *testing.T) {
 	}
 	if list := app.Tasks(); len(list) != 0 {
 		t.Fatalf("nothing should be added: %+v", list)
+	}
+}
+
+// BUILD brings the game's house rules and the collab skill up to this
+// collab before the assistant starts, whichever assistant it is.
+func TestBuildRefreshesRulesAndSkill(t *testing.T) {
+	gameDir := t.TempDir()
+	t.Setenv("COLLAB_CONFIG_DIR", t.TempDir())
+	if err := (&config.Config{Name: "Sam", Harness: "gpt", GameDir: gameDir}).Save(); err != nil {
+		t.Fatal(err)
+	}
+	orig := startTerminal
+	startTerminal = func(dir, line string, env []string) error { return nil }
+	t.Cleanup(func() { startTerminal = orig })
+
+	// a game from an older collab: its own rules, an old skill file
+	old := filepath.Join(gameDir, ".claude", "skills", "collab", "commands.md")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, s := range map[string]string{"AGENTS.md": "old rules", ".claude/skills/collab/commands.md": "old"} {
+		if err := os.WriteFile(filepath.Join(gameDir, path), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := (&App{}).Build(""); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range templates.Rules {
+		want, _ := templates.Read(name)
+		if b, err := os.ReadFile(filepath.Join(gameDir, filepath.FromSlash(name))); err != nil || string(b) != string(want) {
+			t.Errorf("after BUILD %s is not this collab's (%v)", name, err)
+		}
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("a skill file this collab no longer has is still there")
 	}
 }
