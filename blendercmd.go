@@ -118,7 +118,7 @@ func (c *agentCmd) blenderSetup(rest []string) error {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("installing Blender add-on: %w", err)
 	}
-	fmt.Fprintln(c.stdout, "Open Blender, enable MCP for Blender in Preferences > Add-ons, and start its server in the 3D View sidebar. Then run collab blender status.")
+	fmt.Fprintln(c.stdout, "Open Blender and enable MCP for Blender in Preferences > Add-ons. Its server starts by itself; if it hasn't, press Connect to MCP server in the MCP for Blender tab of the 3D View sidebar (N). Then run collab blender status.")
 	return nil
 }
 

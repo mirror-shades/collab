@@ -87,7 +87,8 @@ uv packages with winget and install the add-on. The first use of uvx downloads
 the server. For an add-on update, run `"$COLLAB_APP" blender install-addon`. For multiple
 Blender installs, pass `--addons-dir <Blender scripts/addons folder>` to
 choose the target. Have them enable
-**MCP for Blender** under Preferences → Add-ons, open their scene and
-check **Start MCP Server** in the 3D viewport sidebar (N). Retry
-`blender status`. Keep the connection local. Use `BLENDER_PORT` to match
+**MCP for Blender** under Preferences → Add-ons and open their scene.
+The add-on starts its server by itself. If it hasn't, the **MCP for
+Blender** tab in the 3D viewport sidebar (N) shows a **Connect to MCP
+server** button: have them press it. Retry `blender status`. Keep the connection local. Use `BLENDER_PORT` to match
 a custom port. Never change assistant settings to fix a connection.

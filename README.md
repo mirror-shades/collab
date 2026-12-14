@@ -193,8 +193,9 @@ manually.
    pass `--addons-dir PATH` with its scripts/addons folder. Enable
    **Interface → MCP for Blender** in
    Preferences → Add-ons. Restart Blender after an update.
-3. Open the scene, save your work, and check the **MCP for Blender**
-   sidebar in the 3D viewport (press N). Start the server if stopped.
+3. Open the scene and save your work. The add-on starts its server by
+   itself; if it hasn't, the **MCP for Blender** tab in the 3D viewport
+   sidebar (press N) shows **Connect to MCP server**: press it.
    Keep the bind address local. The default port is 9876. Set `BLENDER_PORT`
    for Collab if you changed it in Blender.
 4. Run `collab blender status` and `collab blender call get_scene_info`.
