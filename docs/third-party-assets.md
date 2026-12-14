@@ -3,7 +3,7 @@
 Status: built (2026-12-13): server (`internal/server/packs.go`: link
 catalog, lazy source download and cache), `/api/packs`, `collab-server
 packs`, app client (`internal/packs`, `packsapp.go`: list/show/add, app
-catalog cache, `CREDITS.md`), the Assets tab's **Third-party assets** mode,
+catalog cache, `CREDITS.md`), the Assets tab's **Download assets** mode,
 and the assistant command (`collab asset packs`). Not yet seeded with real
 packs (see "Seeding"). Decisions taken 2026-12-13 (see the end). This
 supersedes the "free asset library" parts of `docs/library.md`, which
@@ -371,9 +371,10 @@ as disposable.
 2. **Add credits automatically.** It writes `library.json` and one line
    in `CREDITS.md`, once per source.
 3. **Whole pack in v1.** The per-file checklist waits for a real need.
-4. **Tab label: "Third-party assets".** The tab is about where the art
-   came from; "free" stays in the license and permission rules.
+4. **Tab label: "Download assets".** First "Third-party assets"; renamed
+   on 2026-12-13, when the tab became just **Generate assets** and
+   **Download assets** and the Studio library mode left the window.
+   "Free" stays in the license and permission rules.
 
 Still open: seeding the catalog with real packs (the CC0 sprite pack for
-the starter set is TBD), and whether "Third-party assets" is too long for
-the tab row at the smallest window width - test it with the real labels.
+the starter set is TBD).

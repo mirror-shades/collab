@@ -1,8 +1,9 @@
 # Studio asset library
 
 Status: built: server (`internal/server/library.go`), app
-(`libraryapp.go`, `internal/art/library.go`), assistant (`librarycmd.go`)
-and the Assets tab's "Studio library" mode (`frontend/src/Assets.svelte`).
+(`libraryapp.go`, `internal/art/library.go`), assistant (`librarycmd.go`).
+The Assets tab's "Studio library" mode was taken out on 2026-12-13, so
+the window no longer shows it.
 Third-party packs are a separate catalog: see `docs/third-party-assets.md`.
 
 ## Goal
@@ -78,8 +79,6 @@ several as `<folder>/<name>/` with an `asset.json`. It refuses an existing
 target unless `--replace`. `publish` shares one of this game's ready drafts;
 `remove` only works for the member who shared it.
 
-The Assets tab's "Studio library" mode has the same search box and kind
-filter (debounced, server-side), a preview grid, and Add/Remove.
 
 ## House rules
 
