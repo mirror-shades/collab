@@ -89,9 +89,25 @@ func (f *fakeArtServer) start(t *testing.T) string {
 		w.Write([]byte(f.results[kind]))
 	})
 	mux.HandleFunc("GET /api/library", func(w http.ResponseWriter, r *http.Request) {
+		q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+		kind := r.URL.Query().Get("kind")
 		f.mu.Lock()
 		list := []art.LibraryItem{}
 		for _, full := range f.library {
+			if kind != "" && full.Kind != kind {
+				continue
+			}
+			hay := strings.ToLower(strings.Join([]string{full.Name, full.Kind, full.Description, full.By, full.Game}, " "))
+			match := true
+			for _, word := range strings.Fields(q) {
+				if !strings.Contains(hay, word) {
+					match = false
+					break
+				}
+			}
+			if !match {
+				continue
+			}
 			it := full
 			it.Files = nil
 			for _, file := range full.Files {

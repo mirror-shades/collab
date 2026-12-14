@@ -116,6 +116,103 @@ func TestLibraryRejectsBadShares(t *testing.T) {
 	}
 }
 
+// publishLibrary shares one entry and returns it.
+func publishLibrary(t *testing.T, srv *httptest.Server, token string, body map[string]any) LibraryItem {
+	t.Helper()
+	code, b := libraryDo(t, srv, token, http.MethodPost, "/api/library", body)
+	if code != http.StatusOK {
+		t.Fatalf("publish %v: %d %s", body["name"], code, b)
+	}
+	var item LibraryItem
+	if err := json.Unmarshal(b, &item); err != nil {
+		t.Fatal(err)
+	}
+	return item
+}
+
+func TestLibrarySearch(t *testing.T) {
+	srv, tokens := libraryServer(t)
+	file := map[string]any{"name": "a.png", "data": base64.StdEncoding.EncodeToString([]byte("x"))}
+	knight := publishLibrary(t, srv, tokens["sam"], map[string]any{
+		"kind": "image", "name": "knight", "description": "armoured hero",
+		"game": "castle", "by": "Sam", "settings": map[string]any{"view": "top-down"},
+		"files": []any{file},
+	})
+	walk := publishLibrary(t, srv, tokens["ana"], map[string]any{
+		"kind": "animate", "name": "knight_walk", "description": "armoured hero walking",
+		"game": "castle", "by": "Ana", "files": []any{file},
+	})
+	coin := publishLibrary(t, srv, tokens["ana"], map[string]any{
+		"kind": "sound", "name": "coin", "description": "bright pickup chime",
+		"game": "market", "by": "Ana", "files": []any{file},
+	})
+	shield := publishLibrary(t, srv, tokens["sam"], map[string]any{
+		"kind": "image", "name": "shield", "description": "a knight's shield",
+		"game": "castle", "by": "Sam", "files": []any{file},
+	})
+
+	search := func(query string) []string {
+		t.Helper()
+		code, b := libraryDo(t, srv, tokens["sam"], http.MethodGet, "/api/library?"+query, nil)
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d %s", query, code, b)
+		}
+		var list struct{ Items []LibraryItem }
+		if err := json.Unmarshal(b, &list); err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, it := range list.Items {
+			ids = append(ids, it.ID)
+		}
+		return ids
+	}
+	has := func(ids []string, want LibraryItem) bool {
+		for _, id := range ids {
+			if id == want.ID {
+				return true
+			}
+		}
+		return false
+	}
+
+	// a name hit outranks a description hit
+	if ids := search("q=knight"); len(ids) != 3 || ids[0] != knight.ID {
+		t.Fatalf("q=knight = %v; want knight first, then %s and %s", ids, walk.ID, shield.ID)
+	}
+	// every word must match somewhere
+	if ids := search("q=armoured+hero"); len(ids) != 2 || !has(ids, knight) || !has(ids, walk) {
+		t.Fatalf("q=armoured hero = %v", ids)
+	}
+	// a word can match the game, the author or a setting
+	for _, q := range []string{"q=castle", "q=ana", "q=walk"} {
+		if ids := search(q); !has(ids, walk) {
+			t.Errorf("%s = %v; want %s", q, ids, walk.ID)
+		}
+	}
+	if ids := search("q=top+down"); !has(ids, knight) {
+		t.Errorf("q=top down = %v; want %s (a setting)", ids, knight.ID)
+	}
+	if ids := search("q=zzz"); len(ids) != 0 {
+		t.Fatalf("q=zzz = %v", ids)
+	}
+	// kind narrows, alone and with words
+	if ids := search("kind=sound"); len(ids) != 1 || ids[0] != coin.ID {
+		t.Fatalf("kind=sound = %v", ids)
+	}
+	if ids := search("kind=sound&q=knight"); len(ids) != 0 {
+		t.Fatalf("kind=sound&q=knight = %v", ids)
+	}
+	// a bad kind or an overlong search is a clear 400
+	if code, _ := libraryDo(t, srv, tokens["sam"], http.MethodGet, "/api/library?kind=video", nil); code != http.StatusBadRequest {
+		t.Fatalf("bad kind: %d", code)
+	}
+	long := strings.Repeat("a", maxLibraryQuery+1)
+	if code, _ := libraryDo(t, srv, tokens["sam"], http.MethodGet, "/api/library?q="+long, nil); code != http.StatusBadRequest {
+		t.Fatalf("long search: %d", code)
+	}
+}
+
 func TestLibraryNeedsAMember(t *testing.T) {
 	srv, _ := libraryServer(t)
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/library", nil)

@@ -30,12 +30,25 @@ type LibraryItem struct {
 	Thumb       []byte         `json:"thumb,omitempty"` // a small preview picture, in lists
 }
 
-// Library lists the studio's shared assets, newest first.
-func (c *Client) Library(ctx context.Context) ([]LibraryItem, error) {
+// Library searches the studio's shared assets: q narrows by words, kind by
+// asset kind (both optional). Best matches come first, newest first when q
+// is empty.
+func (c *Client) Library(ctx context.Context, q, kind string) ([]LibraryItem, error) {
+	v := url.Values{}
+	if q != "" {
+		v.Set("q", q)
+	}
+	if kind != "" {
+		v.Set("kind", kind)
+	}
+	path := "/api/library"
+	if e := v.Encode(); e != "" {
+		path += "?" + e
+	}
 	var out struct {
 		Items []LibraryItem `json:"items"`
 	}
-	err := c.do(ctx, http.MethodGet, "/api/library", nil, &out)
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	if out.Items == nil {
 		out.Items = []LibraryItem{}
 	}

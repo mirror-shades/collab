@@ -227,8 +227,8 @@ game shared, which anyone can add to another game.
 
 - **Server** (`internal/server/library.go`): files in
   `data/library/<id>/` with an `item.json`; always on, since it only
-  stores files. Routes `/api/library`: `GET` lists (metadata plus a small
-  preview picture), `GET /{id}` one entry with its files, `POST` shares,
+  stores files. Routes `/api/library`: `GET` searches (metadata plus a small
+  preview picture; `?q=` words, `?kind=`), `GET /{id}` one entry with its files, `POST` shares,
   `DELETE /{id}` removes. The same forge-token member check as `/api/assets`
   guards them; only the member who shared an entry can remove it.
 - **App** (`libraryapp.go`, `internal/art/library.go`): the window's

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Library is the studio's shared asset library: art and sound a member
@@ -66,6 +67,7 @@ var libraryExts = map[string]bool{".png": true, ".wav": true, ".ogg": true, ".mp
 
 const (
 	maxLibraryFiles = 32
+	maxLibraryQuery = 200
 	maxThumb        = 256 << 10
 )
 
@@ -96,7 +98,17 @@ func (l *Library) member(h memberHandler) http.HandlerFunc {
 }
 
 func (l *Library) handleList(w http.ResponseWriter, r *http.Request, member string) {
-	items, err := l.list()
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	switch {
+	case len(q) > maxLibraryQuery:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("search is longer than %d characters", maxLibraryQuery))
+		return
+	case kind != "" && !libraryKinds[kind]:
+		writeError(w, http.StatusBadRequest, "kind must be image, character, animate, tileset, sound, music or voice")
+		return
+	}
+	items, err := l.list(q, kind)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not read the library")
 		return
@@ -293,8 +305,9 @@ func (l *Library) load(id string) (LibraryItem, error) {
 	return item, nil
 }
 
-// list is every entry, newest first, with a small preview picture.
-func (l *Library) list() ([]LibraryItem, error) {
+// list is the entries matching q and kind, best match first (newest first
+// when q is empty), with a small preview picture.
+func (l *Library) list(q, kind string) ([]LibraryItem, error) {
 	entries, err := os.ReadDir(l.Dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return []LibraryItem{}, nil
@@ -302,7 +315,8 @@ func (l *Library) list() ([]LibraryItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	items := []LibraryItem{}
+	tokens := searchTokens(q)
+	hits := []libraryHit{}
 	for _, e := range entries {
 		if !e.IsDir() || !libraryIDPattern.MatchString(e.Name()) {
 			continue
@@ -311,16 +325,130 @@ func (l *Library) list() ([]LibraryItem, error) {
 		if err != nil {
 			continue // a half-written or old entry: keep the rest usable
 		}
-		item.Thumb = l.thumb(item)
-		items = append(items, item)
-	}
-	sort.Slice(items, func(i, j int) bool {
-		if !items[i].Created.Equal(items[j].Created) {
-			return items[i].Created.After(items[j].Created)
+		if kind != "" && item.Kind != kind {
+			continue
 		}
-		return items[i].ID > items[j].ID
+		score := libraryScore(item, tokens)
+		if score == 0 {
+			continue
+		}
+		item.Thumb = l.thumb(item)
+		hits = append(hits, libraryHit{item: item, score: score})
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].score != hits[j].score {
+			return hits[i].score > hits[j].score
+		}
+		if !hits[i].item.Created.Equal(hits[j].item.Created) {
+			return hits[i].item.Created.After(hits[j].item.Created)
+		}
+		return hits[i].item.ID > hits[j].item.ID
 	})
+	items := make([]LibraryItem, len(hits))
+	for i, h := range hits {
+		items[i] = h.item
+	}
 	return items, nil
+}
+
+// libraryHit is one search result and how well it matched.
+type libraryHit struct {
+	item  LibraryItem
+	score int
+}
+
+// searchTokens splits a query into words, lowercased, so "Top-Down knight"
+// is the same search as "knight top down".
+func searchTokens(q string) []string {
+	seen := map[string]bool{}
+	tokens := []string{}
+	for _, t := range searchWords(q) {
+		if seen[t] {
+			continue
+		}
+		seen[t] = true
+		tokens = append(tokens, t)
+	}
+	return tokens
+}
+
+// searchWords is every word of s, lowercased, with punctuation as a break.
+func searchWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+// libraryScore ranks an entry against the query's tokens: 0 when any token
+// matches nothing, higher for a name hit than for a description or author.
+// Every token must match somewhere, so more words narrow the search.
+func libraryScore(item LibraryItem, tokens []string) int {
+	if len(tokens) == 0 {
+		return 1
+	}
+	name := strings.ToLower(item.Name)
+	kind := strings.ToLower(item.Kind)
+	desc := strings.ToLower(item.Description)
+	by := strings.ToLower(item.By)
+	game := strings.ToLower(item.Game)
+	var extra strings.Builder
+	for k, v := range item.Settings {
+		extra.WriteString(strings.ToLower(k))
+		extra.WriteByte(' ')
+		extra.WriteString(strings.ToLower(fmt.Sprint(v)))
+		extra.WriteByte(' ')
+	}
+	for _, f := range item.Files {
+		extra.WriteString(strings.ToLower(f.Name))
+		extra.WriteByte(' ')
+	}
+	extraText := extra.String()
+
+	score := 0
+	for _, t := range tokens {
+		best := 0
+		switch {
+		case name == t:
+			best = 120
+		case strings.HasPrefix(name, t):
+			best = 90
+		case hasWordPrefix(name, t):
+			best = 70
+		case strings.Contains(name, t):
+			best = 50
+		case kind == t:
+			best = 40
+		case hasWordPrefix(kind, t):
+			best = 35
+		case strings.Contains(desc, t):
+			best = 20
+		case strings.Contains(by, t):
+			best = 12
+		case strings.Contains(game, t):
+			best = 12
+		case strings.Contains(extraText, t):
+			best = 6
+		}
+		if best == 0 {
+			return 0
+		}
+		score += best
+	}
+	// the whole query as one phrase in the name is a strong signal
+	if phrase := strings.Join(tokens, " "); len(tokens) > 1 && strings.Contains(name, phrase) {
+		score += 60
+	}
+	return score
+}
+
+// hasWordPrefix reports whether any word of field starts with prefix.
+func hasWordPrefix(field, prefix string) bool {
+	for _, w := range searchWords(field) {
+		if strings.HasPrefix(w, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // thumb is the first picture of an entry, if it is small enough for a grid.

@@ -2,70 +2,90 @@
 
 Status: built: server (`internal/server/library.go`), app
 (`libraryapp.go`, `internal/art/library.go`), assistant (`librarycmd.go`)
-and the Assets tab's "Studio library" mode. Third-party packs are a
-separate catalog: see `docs/third-party-assets.md`.
+and the Assets tab's "Studio library" mode (`frontend/src/Assets.svelte`).
+Third-party packs are a separate catalog: see `docs/third-party-assets.md`.
 
 ## Goal
 
-One game makes a knight, a coin sound or a grass tileset; another game
-picks it from the Assets tab and has it in a click. Nothing is downloaded
-by hand and nobody needs an account beyond their studio one.
+A friend makes a knight, a coin sound or a tileset in one game, shares it,
+and another game can search for it and add it with one click. Nothing is
+downloaded by hand and there is no account anywhere: the studio server
+keeps one copy and every member can read it.
 
 ## Shape
 
 ```
-Assets tab / assistant ──► collab.exe ──GET|POST|DELETE /api/library*──► collab-server
-                               │  (forge token as auth)                    (data/library/<id>/:
-                               ▼                                           item.json + files)
-                    <folder>/<name>/  + asset.json
+assistant ──"$COLLAB_APP" asset library ...──► collab.exe ──/api/library──► collab-server
+                                                   │  (forge token as auth)   (holds the files)
+                                                   ▼
+                                        assets/... (copied into the game)
 ```
 
 ## Server
 
-- Files live in `$COLLAB_DATA/library/<id>/` with an `item.json`. The
-  library is always on: it only stores and hands back files, so it works
-  with art generation off and needs no key.
-- Ids look like `20261213-175314-a1b2c3`; they are made by the server.
-- Limits: 32 files per entry, `.png`, `.wav`, `.ogg` or `.mp3`, and the
-  same 8 MB body cap as the art routes.
-- A list answer carries metadata and one small preview picture; a single
-  entry's answer carries the files as base64.
+- Files live in `data/library/<id>/`, one folder per entry, next to an
+  `item.json` with its kind, name, description, settings, author, member,
+  game and creation time.
+- `COLLAB_DATA` sets where `data/` is; the library is always on, since it
+  only stores and hands back files (art generation may be off).
+- Auth is `Authorization: token <forge token>`, the same member check as
+  art generation. No new credential.
 
-Routes, guarded by the same forge-token member check as `/api/assets`:
+### Endpoints
 
-| Route | Does |
+| Endpoint | Does |
 |---|---|
-| `GET /api/library` | every entry, newest first, with a thumbnail |
+| `GET /api/library?q=&kind=` | search entries (metadata plus a small preview picture) |
 | `GET /api/library/{id}` | one entry with its files |
-| `POST /api/library` | share an entry (`kind`, `name`, `description`, `files`, ...) |
-| `DELETE /api/library/{id}` | remove an entry |
+| `POST /api/library` | share an entry |
+| `DELETE /api/library/{id}` | remove an entry (the member who shared it only) |
 
-Only the member who shared an entry may remove it.
+## Search
+
+`GET /api/library` takes two optional parameters:
+
+- `q` searches words across the name, kind, description, author, game,
+  settings values and file names. It is case- and punctuation-insensitive
+  (`Top-Down` is `top down`), and **every word must match somewhere**, so
+  more words narrow the result.
+- `kind` is one of `image`, `character`, `animate`, `tileset`, `sound`,
+  `music`, `voice`.
+
+Results are ranked, not just filtered: an exact name match comes before a
+name prefix, then a word in the name, a kind, the description, the author or
+game, and finally a setting or file name. Ties are newest first. With no
+`q`, everything is newest first.
+
+A search longer than 200 characters, or an unknown `kind`, is a 400 with a
+plain error. The server only reads previews for entries that matched.
 
 ## App and assistant
 
-The window's methods are `LibraryList`, `LibraryShow`, `LibraryAdd`,
-`LibraryPublish` and `LibraryRemove`; both the window and the assistant go
-through the same copy helper, so they behave alike.
+In the game folder:
 
 ```sh
-"$COLLAB_APP" asset library list [--kind K] [--search "words"]
+"$COLLAB_APP" asset library list                        # everything, newest first
+"$COLLAB_APP" asset library list --search "knight"       # ranked matches
+"$COLLAB_APP" asset library list --kind tiles --search "grass"
 "$COLLAB_APP" asset library show <id>
 "$COLLAB_APP" asset library add <id> <folder> [name] [--replace]
-"$COLLAB_APP" asset drafts          # this game's ready drafts
 "$COLLAB_APP" asset library publish <draft> [--name N]
 "$COLLAB_APP" asset library remove <id>
 ```
 
-Adding one file writes `<folder>/<name>.<ext>`; adding several writes
-`<folder>/<name>/` with an `asset.json` that records where they came from.
-An existing destination is refused unless `--replace`.
+`add` copies the entry into the game: one file as `<folder>/<name>.<ext>`,
+several as `<folder>/<name>/` with an `asset.json`. It refuses an existing
+target unless `--replace`. `publish` shares one of this game's ready drafts;
+`remove` only works for the member who shared it.
 
-## Window
+The Assets tab's "Studio library" mode has the same search box and kind
+filter (debounced, server-side), a preview grid, and Add/Remove.
 
-The Assets tab has a "Studio library" mode: a grid of previews, search and
-kind filters, a detail view with playback/preview, and Add to the game. A
-ready draft also has "Share with the studio".
+## House rules
+
+AGENTS.md tells the assistant to use the studio library before generating
+new art when something fits, to keep the attribution in `asset.json`, and
+not to edit shared files in place.
 
 ## Later
 

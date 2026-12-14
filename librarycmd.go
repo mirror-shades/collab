@@ -87,19 +87,13 @@ func runLibraryCommand(args []string, stdout, stderr io.Writer) int {
 		if len(rest) != 0 {
 			return fail("usage: collab asset library list [--kind K] [--search \"words\"]")
 		}
-		kind, search := last(kinds), strings.ToLower(last(searches))
-		items, err := c.Library(ctx)
+		kind, search := last(kinds), strings.TrimSpace(last(searches))
+		items, err := c.Library(ctx, search, kind)
 		if err != nil {
 			return fail("%v", err)
 		}
 		list := []AgentLibraryItem{}
 		for _, it := range items {
-			if kind != "" && it.Kind != kind {
-				continue
-			}
-			if search != "" && !strings.Contains(strings.ToLower(it.Name+" "+it.Description+" "+it.By), search) {
-				continue
-			}
 			list = append(list, agentLibraryItem(fromLibrary(it)))
 		}
 		return outJSONOr(asJSON, printJSON, list, func() {
