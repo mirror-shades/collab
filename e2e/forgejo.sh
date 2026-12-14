@@ -3,7 +3,7 @@
 #
 # Usage:
 #   eval "$(bash e2e/forgejo.sh [workdir])"
-#   go test -tags e2e -run E2E -count=1 -v .
+#   go test -tags e2e -run E2E -count=1 -v ./internal/app
 #
 # Linux only (x86_64 or arm64): Forgejo ships Linux binaries only.
 #

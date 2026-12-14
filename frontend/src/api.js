@@ -1,5 +1,5 @@
 // The Go backend, bound by Wails.
-export const api = () => (typeof window !== 'undefined' ? window.go?.main?.App : undefined)
+export const api = () => (typeof window !== 'undefined' ? window.go?.app?.App : undefined)
 
 // errText turns a rejected Wails call into a sentence.
 export const errText = (e) => String(e?.message ?? e)
