@@ -26,6 +26,37 @@
   let resetError = $state('')
   // bumped by a reset so every screen starts over
   let generation = $state(0)
+  // The game list and its update flags stay alive while screens change.
+  const emptyLibrary = { games: [], archived: [], joined: false, server: '', problem: '' }
+  let projectLibrary = $state(loadCachedLibrary())
+  let libraryTimer = 0
+  let libraryRefreshing = $state(false)
+
+  function loadCachedLibrary() {
+    try {
+      const cached = JSON.parse(localStorage.getItem('collab-project-library') || 'null')
+      if (cached && Array.isArray(cached.games) && Array.isArray(cached.archived)) return cached
+    } catch {}
+    return emptyLibrary
+  }
+
+  async function refreshProjectLibrary() {
+    if (libraryRefreshing) return
+    libraryRefreshing = true
+    try {
+      projectLibrary = await api().Projects()
+      localStorage.setItem('collab-project-library', JSON.stringify(projectLibrary))
+    } catch (e) {
+      projectLibrary = { ...projectLibrary, problem: errText(e) }
+    } finally {
+      libraryRefreshing = false
+    }
+  }
+
+  function startProjectLibraryPolling() {
+    refreshProjectLibrary()
+    if (!libraryTimer) libraryTimer = setInterval(refreshProjectLibrary, 60_000)
+  }
 
   // a newer release, found on start; the corner card offers to install it
   let version = $state('')
@@ -118,6 +149,11 @@
     // a code entered on an earlier run that setup never redeemed
     if (!s.joined && s.invite) inviteCode = s.invite
     screen = !s.joined ? (inviteCode ? 'setup' : 'join') : s.configured ? 'projects' : 'setup'
+    if (s.joined && s.configured) startProjectLibraryPolling()
+  })
+
+  $effect(() => () => {
+    if (libraryTimer) clearInterval(libraryTimer)
   })
 </script>
 
@@ -180,16 +216,16 @@
   <Setup
     invite={inviteCode}
     onBadInvite={badInvite}
-    onDone={() => ((inviteCode = ''), (screen = 'projects'))}
+    onDone={() => ((inviteCode = ''), (screen = 'projects'), startProjectLibraryPolling())}
   />
 {:else if screen === 'projects'}
-  <Projects onOpen={() => (screen = 'project')} onNew={() => (screen = 'newgame')} onAdd={() => (screen = 'addgame')} />
+  <Projects library={projectLibrary} refreshing={libraryRefreshing} onRefresh={refreshProjectLibrary} onOpen={() => (screen = 'project')} onNew={() => (screen = 'newgame')} onAdd={() => (screen = 'addgame')} />
 {:else if screen === 'newgame'}
-  <NewGame onCreated={() => (screen = 'project')} onCancel={() => (screen = 'projects')} />
+  <NewGame onCreated={() => (refreshProjectLibrary(), (screen = 'project'))} onCancel={() => (screen = 'projects')} />
 {:else if screen === 'addgame'}
-  <AddGame onAdded={() => (screen = 'project')} onCancel={() => (screen = 'projects')} />
+  <AddGame onAdded={() => (refreshProjectLibrary(), (screen = 'project'))} onCancel={() => (screen = 'projects')} />
 {:else if screen === 'project'}
-  <Project onBack={() => (screen = 'projects')} />
+  <Project refreshing={libraryRefreshing} onBack={() => (screen = 'projects')} />
 {:else if screen === 'profile'}
   <Profile onBack={() => (screen = beforeProfile)} />
 {/if}

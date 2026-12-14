@@ -34,6 +34,8 @@ func main() {
 		invite(os.Args[2:])
 	case "assets":
 		assets(os.Args[2:])
+	case "packs":
+		packsCmd(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -47,10 +49,12 @@ Usage:
   collab-server serve    run the join server
   collab-server invite   create an invite code
   collab-server assets   art spending (report) and the Pixel Lab balance
+  collab-server packs    third-party asset packs (add, list, remove)
 
 Environment (flags win):
   COLLAB_ADDR          listen address (default :8080)
   COLLAB_DATA          data folder (default data)
+  COLLAB_PACKS         third-party pack folder (default data/packs)
   COLLAB_PUBLIC_URL    public URL of this server
   COLLAB_FORGE_URL     forge URL (defaults to the public URL)
   COLLAB_ORG           forge organization that holds the games (default games)
@@ -77,6 +81,7 @@ func serve(args []string) {
 	adminToken := fs.String("admin-token", env("FORGE_ADMIN_TOKEN", ""), "forge admin token")
 	pixellabToken := fs.String("pixellab-token", env("PIXELLAB_TOKEN", ""), "the studio's Pixel Lab API token")
 	falKey := fs.String("fal-key", env("FAL_KEY", ""), "the studio's fal.ai API key")
+	packsDir := fs.String("packs", env("COLLAB_PACKS", ""), "third-party pack folder (default data/packs)")
 	fs.Parse(args)
 
 	if *adminToken == "" {
@@ -113,6 +118,16 @@ func serve(args []string) {
 	}
 	s.Library = library
 	log.Printf("shared asset library in %s", filepath.Join(*dataDir, "library"))
+
+	if *packsDir == "" {
+		*packsDir = filepath.Join(*dataDir, "packs")
+	}
+	packs, err := server.OpenPacks(forge, *packsDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s.Packs = packs
+	log.Printf("third-party asset packs in %s", *packsDir)
 
 	if *pixellabToken != "" || *falKey != "" {
 		jobs, err := server.OpenAssetJobs(filepath.Join(*dataDir, "asset-jobs.json"))

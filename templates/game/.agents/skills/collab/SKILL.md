@@ -1,6 +1,6 @@
 ---
 name: collab
-description: The collab launcher's commands ($COLLAB_APP) for this game. The task board (read, comment, add and close tasks), SUBMIT, PLAY, the team's updates, history, game and setup settings, and making art, sound and music or using the studio asset library. Use before running any $COLLAB_APP command, reading or posting on the task board, submitting work, or making or adding art or sound.
+description: The collab launcher's commands ($COLLAB_APP) for this game. The task board (read, comment, add and close tasks), SUBMIT, PLAY, the team's updates, history, game and setup settings, Blender MCP for 3D models, and making art, sound and music or using the studio asset library and third-party asset packs. Use before running any $COLLAB_APP command, reading or posting on the task board, submitting work, working in Blender, or making or adding art or sound.
 ---
 
 # The collab launcher's commands
@@ -40,6 +40,7 @@ Every example below is bash; in PowerShell write it the same way as above.
 | a task's discussion | `task comment [id] "text"` |
 | Assign me / Remove me | `task assign [id]`, `task unassign [id]` |
 | the Assets tab | `asset ...` (see [assets.md](assets.md)) |
+| local Blender and 3D models | `blender status`, `blender tools`, `blender call`, `blender exec -` (see [blender.md](blender.md)) |
 | the gear by the game's name | `game show`, `game rename "Name"`, `game describe "text"`, `game archive` |
 | Projects: the games list, archived games | `games list` |
 | Projects: a game not downloaded yet | `games download <game>` |
@@ -68,9 +69,10 @@ Every example below is bash; in PowerShell write it the same way as above.
 
 Reading is always fine: `status`, `history`, `task list`, `task show`,
 `game show`, `games list`, `asset status`, `asset drafts`,
-`asset library list`, `asset library show`, `profile`, `setup show`,
-`app version`. Use them freely to answer questions ("is my work sent?",
-"what's on the board?", "how much art have I made?").
+`asset library list`, `asset library show`, `asset packs`,
+`asset packs show`, `profile`, `setup show`, `app version`. Use them
+freely to answer questions ("is my work sent?", "what's on the board?",
+"how much art have I made?").
 
 Anything that changes something for the team or the person's computer is
 the person's decision: run it only when they ask for it, or after they
@@ -216,11 +218,21 @@ and help when one fails.
   `status` says how many are waiting. It pulls `main` into the folder, and
   only when there are no uncommitted changes. While you work on a branch
   you don't need it: `git fetch origin` and `git merge origin/main` do the
-  same for your branch. If the person sees updates waiting and asks,
-  explain that and merge them in if the task needs them.
+  same for your branch. On a branch, `status` also counts the changes on
+  `main` the branch lacks (its `Main:` line, `mainBehind` in JSON), and
+  the person sees "N new updates on main" in the header. If they ask, or
+  they want to play the latest game, explain that and merge them in if the
+  task needs them.
 - **PLAY** (`play`) runs whatever is in the folder right now, your
   uncommitted changes included, so they can try your work before you
   commit it.
+
+## Blender
+
+Read [blender.md](blender.md) before using Blender. Search the offline
+references with `blender skills [query]` and read one with
+`blender skill <name>`. Live tools work on the person's open scene.
+Check which file is open before changing it.
 
 ## Art and sound
 

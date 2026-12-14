@@ -1,10 +1,11 @@
 <script>
   import { onMount } from 'svelte'
   import { api, errText } from './api.js'
+  import GameHeader from './GameHeader.svelte'
 
-  let { onOpen, onNew, onAdd } = $props()
+  let { library, refreshing = false, onRefresh, onOpen, onNew, onAdd } = $props()
 
-  let lib = $state({ games: [], archived: [], joined: false, server: '', problem: '' })
+  let lib = $derived(library)
   let showArchived = $state(false)
   let devDir = $state('')
   let loaded = $state(false)
@@ -15,7 +16,6 @@
 
   async function load() {
     try {
-      lib = await api().Projects()
       devDir = (await api().GetSetup()).devDir
     } catch (e) {
       error = errText(e)
@@ -38,7 +38,7 @@
   const restore = (p) =>
     run('restore:' + p.cloneUrl, async () => {
       await api().RestoreGame(p.cloneUrl)
-      await load()
+      await onRefresh()
     })
 
   // a downloaded game opens; one not downloaded yet downloads first
@@ -52,13 +52,15 @@
 </script>
 
 <div class="screen">
-  <header>
-    <button class="btn" onclick={onAdd} title="Bring in a Godot game you already have">Add a game</button>
-    <button class="btn primary" onclick={onNew}>
-      <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="2" /></svg>
-      New game
-    </button>
-  </header>
+  <GameHeader active={refreshing || !!busy}>
+    <div class="actions">
+      <button class="btn" onclick={onAdd} title="Bring in a Godot game you already have">Add a game</button>
+      <button class="btn primary" onclick={onNew}>
+        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="2" /></svg>
+        New game
+      </button>
+    </div>
+  </GameHeader>
 
   <section class="list">
     {#each lib.games as p (p.dir || p.cloneUrl)}
@@ -72,11 +74,12 @@
           <span class="name">{p.name}</span>
           {#if p.description && p.description !== p.name}<span class="desc">{p.description}</span>{/if}
         </span>
+        {#if p.update}<span class="update-flag" aria-label="An update is available">Update available</span>{/if}
         {#if !p.dir}<span class="where">Not on this PC</span>{/if}
         <span class="action">{busy && busy === p.cloneUrl && !p.dir ? 'Downloading...' : p.dir ? 'Open' : 'Download'}</span>
       </button>
     {:else}
-      {#if loaded && !lib.problem}<p class="empty">No games yet</p>{/if}
+      {#if loaded && !refreshing && !lib.problem}<p class="empty">No games yet</p>{/if}
     {/each}
 
     {#if lib.problem}<p class="hint">{lib.problem}</p>{/if}
@@ -111,16 +114,10 @@
     flex-direction: column;
   }
 
-  header {
-    height: 64px;
-    flex: none;
+  .actions {
     display: flex;
-    align-items: center;
-    justify-content: flex-end;
+    margin-left: auto;
     gap: 2px;
-    /* the menu button from App sits in the last 72px */
-    padding: 0 72px 0 24px;
-    border-bottom: 1px solid var(--line);
   }
 
   .list {
@@ -175,6 +172,15 @@
     flex: none;
     font-size: 13px;
     color: var(--dim);
+  }
+
+  .update-flag {
+    flex: none;
+    padding: 5px 9px;
+    color: #21160d;
+    background: #e88932;
+    font-size: 12px;
+    font-weight: 700;
   }
 
   .action {

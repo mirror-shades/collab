@@ -242,6 +242,8 @@ game shared, which anyone can add to another game.
 - **Window**: the Assets tab's "Studio library" mode: a grid with
   previews, one entry's files, Add to the game, and Remove; a ready draft
   has "Share with the studio".
+- **Third-party packs**: a separate catalog and tab, see
+  `docs/third-party-assets.md`.
 
 ## Later
 

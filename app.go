@@ -325,6 +325,7 @@ type Project struct {
 	Dir         string `json:"dir"` // "" until it is downloaded
 	CloneURL    string `json:"cloneUrl"`
 	Description string `json:"description"`
+	Update      bool   `json:"update"` // downloaded copy is behind the server
 }
 
 // Library is the projects screen: every game on the studio server.
@@ -444,7 +445,43 @@ func (a *App) Projects() (Library, error) {
 			return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
 		})
 	}
+	for i := range lib.Games {
+		lib.Games[i].Update = projectHasUpdate(lib.Games[i].Dir)
+	}
 	return lib, nil
+}
+
+// projectHasUpdate refreshes the game's upstream refs and checks whether its
+// downloaded branch is behind. Errors leave the picker quiet; the open-game
+// status gives a more detailed offline message when needed.
+func projectHasUpdate(dir string) bool {
+	if dir == "" || !game.IsRepo(dir) {
+		return false
+	}
+	up := game.Upstream(dir)
+	if up == "" || game.FetchQuiet(dir) != nil {
+		return false
+	}
+	_, n, onMain := behind(dir, up)
+	return n > 0 || onMain > 0
+}
+
+// behind counts what the folder lacks from the server as last fetched:
+// changes to the branch it tracks, and, when it is on a branch other than
+// main, changes to main not merged into that branch yet. A task branch
+// that tracks its own copy on the server would otherwise look up to date
+// while main moved on.
+func behind(dir, up string) (branch string, n, onMain int) {
+	branch = game.Branch(dir)
+	if main := game.MainRef(dir); main != "" && branch != strings.TrimPrefix(main, "origin/") {
+		onMain, _ = game.Behind(dir, main)
+		if up == main {
+			// a branch not on the server yet: main is all there is to compare
+			return branch, 0, onMain
+		}
+	}
+	n, _ = game.Behind(dir, up)
+	return branch, n, onMain
 }
 
 // joined reports whether this computer has an account on a server.
@@ -612,6 +649,9 @@ func (a *App) Download(cloneURL string) (Project, error) {
 		if err := game.GitRun(cfg.DevDir, "clone", cloneURL, dir); err != nil {
 			return Project{}, fmt.Errorf("could not download the game: %v", err)
 		}
+	} else {
+		// downloaded before: bring it up to date, as downloading promises
+		catchUp(dir)
 	}
 	if err := a.studioSettings(dir); err != nil {
 		return Project{}, err
@@ -659,10 +699,14 @@ func (a *App) Status() Status {
 
 // Sync is how the local copy compares with the server.
 type Sync struct {
-	State   string `json:"state"` // current, behind, offline, local, dirty
-	Behind  int    `json:"behind"`
-	Dirty   bool   `json:"dirty"`
-	Checked int64  `json:"checked"` // unix ms
+	State  string `json:"state"` // current, behind, offline, local, dirty
+	Behind int    `json:"behind"`
+	// on a branch other than main: the branch, and how many changes to
+	// main it lacks (merging them in is the assistant's job, not Update's)
+	Branch     string `json:"branch"`
+	MainBehind int    `json:"mainBehind"`
+	Dirty      bool   `json:"dirty"`
+	Checked    int64  `json:"checked"` // unix ms
 }
 
 // CheckSync fetches quietly and reports whether updates are waiting.
@@ -682,9 +726,10 @@ func (a *App) CheckSync() Sync {
 	if err := game.FetchQuiet(dir); err != nil {
 		s.State = "offline"
 	}
-	n, err := game.Behind(dir, up)
-	if err == nil {
-		s.Behind = n
+	branch, n, onMain := behind(dir, up)
+	s.Behind, s.MainBehind = n, onMain
+	if onMain > 0 {
+		s.Branch = branch
 	}
 	if s.State == "" {
 		s.State = "current"
@@ -697,31 +742,46 @@ func (a *App) CheckSync() Sync {
 
 // Update pulls the latest version.
 func (a *App) Update() (string, error) {
-	cfg := a.snapshot()
-	if !game.IsRepo(cfg.GameDir) {
+	return pullUpdates(a.snapshot().GameDir)
+}
+
+func pullUpdates(dir string) (string, error) {
+	if !game.IsRepo(dir) {
 		return "", fmt.Errorf("this is not a shared game folder")
 	}
-	if dirty, _ := game.IsDirty(cfg.GameDir); dirty {
+	if dirty, _ := game.IsDirty(dir); dirty {
 		return "", fmt.Errorf("you have unsaved changes; ask your assistant to commit first")
 	}
-	if err := game.FetchQuiet(cfg.GameDir); err != nil {
+	if err := game.FetchQuiet(dir); err != nil {
 		return "", fmt.Errorf("could not reach the server")
 	}
-	up := game.Upstream(cfg.GameDir)
+	up := game.Tracking(dir)
 	if up == "" {
-		return "", fmt.Errorf("no upstream branch")
+		return "", fmt.Errorf("this branch is not on the server yet, so there is nothing to update it from")
 	}
-	n, err := game.Behind(cfg.GameDir, up)
+	n, err := game.Behind(dir, up)
 	if err != nil {
 		return "", err
 	}
 	if n == 0 {
 		return "Already up to date.", nil
 	}
-	if _, err := game.GitOut(cfg.GameDir, "pull", "--ff-only", "--quiet"); err != nil {
+	if _, err := game.GitOut(dir, "pull", "--ff-only", "--quiet"); err != nil {
 		return "", fmt.Errorf("update failed: %v", err)
 	}
 	return fmt.Sprintf("Got %d update(s).", n), nil
+}
+
+// catchUp brings a game downloaded earlier up to date with the server, the
+// way Update would, when that is safe: on main with nothing unsaved. On a
+// task branch, offline, or with unsaved work it leaves the folder alone,
+// and the game's header says what is waiting.
+func catchUp(dir string) {
+	main := game.MainRef(dir)
+	if main == "" || game.Branch(dir) != strings.TrimPrefix(main, "origin/") {
+		return
+	}
+	pullUpdates(dir)
 }
 
 // History is the "previous updates" list.

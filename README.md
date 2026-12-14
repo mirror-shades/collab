@@ -34,10 +34,11 @@ internal/game               git, Godot install/run, assistant launch
 internal/join               the /api/join client
 internal/studio             the /api/games client: rename, describe, archive
 internal/art                `collab asset ...`: art from the server, saved in the game
+internal/packs              third-party asset catalog client (see docs/third-party-assets.md)
 internal/pixellab           Pixel Lab API client (server only; see docs/assets.md)
 internal/fal                fal.ai API client: sound effects, music, voices (server only)
 internal/forge             minimal Forgejo API client (PR + merge)
-internal/server             the join, game-settings and shared asset library endpoints, invite store, forge client
+internal/server             the join, game-settings, shared library and third-party pack endpoints, invite store, forge client
 cmd/collab-server           the server binary
 templates/game              AGENTS.md (+ CLAUDE.md), the collab skill (.agents/skills/collab), GAME.md, .gitignore, .gitattributes
 docs/join-api.md            the join contract
@@ -156,8 +157,8 @@ The assistant BUILD opens can't press buttons, so everything the window
 does is also a command of the same program (`collab help` lists them;
 BUILD puts the program's path in `COLLAB_APP`): `status`, `play`,
 `update`, `history`, `submit`, `build`, `task ...`, `asset ...` (making
-art and sound, the Assets tab's drafts, and the studio's shared library),
-`game ...` (the gear),
+art and sound, the Assets tab's drafts, the studio's shared library and the
+third-party packs), [`blender ...`](#blender-for-agents), `game ...` (the gear),
 `games ...` (Projects), `profile`, `setup ...`, `join` and `app ...`.
 Each takes `--json`. The collab skill (`templates/game/.agents/skills/collab`,
 which the launcher writes to `.agents/skills/` and `.claude/skills/` in every
@@ -167,6 +168,49 @@ the house rules: Codex reads at most 32 KiB of it, and a test holds it to 24. A 
 leaves the window's open game alone; settings it changes (a name, a
 refreshed token) reach the open window, which reads the config again when
 it changes on disk.
+
+### Blender for agents
+
+BUILD's assistants can use [MCP for Blender](https://github.com/ahujasid/mcp-for-blender)
+through the launcher. This is optional and local to each computer. It needs
+no studio server changes or assistant configuration.
+
+The 94 [Blender skills](internal/blender/README.md) are offline references.
+Try `collab blender skills export` and `collab blender skill godot-export`.
+They work without installing Blender.
+
+To work with a live scene on Windows, run `collab blender setup` once. Collab
+uses winget to install missing Blender and uv packages, then installs the MCP
+add-on. Use `collab blender setup --addons-dir PATH` when you need to target a
+specific Blender scripts/addons folder. On other systems, complete these steps
+manually.
+
+1. Install Blender and [uv](https://docs.astral.sh/uv/), then open Blender
+   once. Collab uses `mcp-for-blender` if installed on PATH, otherwise
+   `uvx` downloads and caches version 2.5.2 on first use.
+2. Run `collab blender install-addon` to install or update the add-on in
+   Blender's newest detected user folder. If Blender's copy is elsewhere,
+   pass `--addons-dir PATH` with its scripts/addons folder. Enable
+   **Interface → MCP for Blender** in
+   Preferences → Add-ons. Restart Blender after an update.
+3. Open the scene, save your work, and check the **MCP for Blender**
+   sidebar in the 3D viewport (press N). Start the server if stopped.
+   Keep the bind address local. The default port is 9876. Set `BLENDER_PORT`
+   for Collab if you changed it in Blender.
+4. Run `collab blender status` and `collab blender call get_scene_info`.
+   The [agent guide](templates/game/.agents/skills/collab/blender.md)
+   covers discovery, JSON, Python, previews and exporting assets to Godot.
+
+For a native MCP client, use the full path to the Collab executable as
+the stdio command with arguments `["blender", "mcp"]`. Use one connection
+at a time. This mode passes through the upstream protocol and logs to
+stderr. All other Blender commands are short-lived.
+
+Collab sets `DISABLE_TELEMETRY=true` and `BLENDER_MCP_SAFE_MODE=1` for
+the upstream process. Safe mode checks submitted scripts. Blender can
+still edit scenes and read or write files, and other local programs can
+reach the add-on directly. Only use trusted agents. Optional online tools
+may send content to providers and spend credits.
 
 ## The task board
 

@@ -5,6 +5,7 @@ import (
 
 	"os/exec"
 	"testing"
+	"time"
 )
 
 func TestHistory(t *testing.T) {
@@ -33,6 +34,10 @@ func TestHistory(t *testing.T) {
 	c := list[0]
 	if c.Subject != "Feature: wasd movement" || c.Author != "Sam" {
 		t.Fatalf("change = %+v", c)
+	}
+	// a real time, not "x ago" by this computer's clock
+	if _, err := time.Parse(time.RFC3339, c.When); err != nil {
+		t.Fatalf("when = %q: %v", c.When, err)
 	}
 	if c.Body != "- can be set in game menu\n- uses same system as arrow keys" {
 		t.Fatalf("body = %q", c.Body)

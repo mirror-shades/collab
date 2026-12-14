@@ -81,7 +81,7 @@ sudo systemctl enable --now collab-server
 ```
 
 Caddy is already configured to send `/api/join`, `/api/refresh`,
-`/api/assets/*`, `/api/games/*` and `/api/library/*` to it
+`/api/assets/*`, `/api/games/*`, `/api/library/*` and `/api/packs/*` to it
 (`update-server.sh` keeps `/etc/caddy/Caddyfile` in step with
 `deploy/Caddyfile`).
 
@@ -118,26 +118,70 @@ hold the price from fal's model pages for what was asked: $0.0018 a
 second of sound effect, $0.0002 a second of music, $0.02 per 1000
 characters spoken. Check fal.ai's billing page for the real total.
 
-### Free asset library
+### Third-party asset packs
 
-The server keeps a catalog of free game assets (sprites, tiles, sounds,
-fonts) that members can pull into their game. It needs no key: packs live
-in `$COLLAB_LIBRARY`, or `$COLLAB_DATA/library` when that is empty. Add one
+The server keeps a curated catalog of free art and sound (tiles, sprites,
+UI, sound effects, music) that members add to a game from the Assets tab.
+The catalog is text: one `<id>.json` per pack with the publisher's page, the
+archive URL, its `sha256`, the files to keep, and a preview. The pack files
+are not stored up front: the first time someone adds a pack, collab-server
+downloads the archive, checks the hash, and caches only the listed files in
+`packs/cache/<id>/`. Later adds are served from that cache.
+
+The catalog lives in `$COLLAB_PACKS`, or `$COLLAB_DATA/packs` when that is
+empty. It needs outbound HTTPS to the publishers and no key. Add an entry
 with the server binary on the VM (it can run while the server is up; the
-server notices new packs):
+server notices new entries):
 
 ```sh
-collab-server library add ~/kenney-platformer \
-  --id kenney-platformer --name "Platformer Pack" \
-  --author Kenney --license CC0-1.0 --source https://kenney.nl/assets/platformer-pack \
-  --tags tiles,platformer
-collab-server library list
-collab-server library remove kenney-platformer
+collab-server packs inspect ~/kenney-tiny-dungeon.zip --id kenney-tiny-dungeon \
+  --name "Tiny Dungeon" --kind tiles --author Kenney --license CC0-1.0 \
+  --source https://kenney.nl/assets/tiny-dungeon \
+  --archive "https://…/kenney_tiny_dungeon.zip" --prefix kenney_tiny_dungeon/ \
+  > ~/kenney-tiny-dungeon.json
+collab-server packs add ~/kenney-tiny-dungeon.json
+collab-server packs list
+collab-server packs warm kenney-tiny-dungeon   # fetch and cache it now
+collab-server packs remove kenney-tiny-dungeon
 ```
 
-Only members with a forge account in the organization can read it; nobody
-can change it through the API. The files are served from the same folder,
-so keep it on the VM's disk.
+`inspect` turns a zip you downloaded for inspection into the entry; it does
+not keep the zip. It lists every allowed file and warns when the limits are
+exceeded, so you can trim `files` before `add`.
+
+A `pack.json` entry looks like this:
+
+```json
+{
+  "id": "kenney-tiny-dungeon",
+  "name": "Tiny Dungeon",
+  "kind": "tiles",
+  "author": "Kenney",
+  "license": "CC0-1.0",
+  "source": "https://kenney.nl/assets/tiny-dungeon",
+  "archive": "https://kenney.nl/media/pages/assets/tiny-dungeon/…/kenney_tiny_dungeon.zip",
+  "sha256": "…64 hex characters…",
+  "archive_prefix": "kenney_tiny_dungeon/",
+  "description": "16x16 dungeon tiles, characters and props.",
+  "tags": ["dungeon", "16x16"],
+  "files": [
+    {"path": "Tiles/grass.png", "size": 1234},
+    {"path": "LICENSE.txt", "size": 456}
+  ],
+  "thumb": "iVBORw0KGgo…"
+}
+```
+
+Every entry needs an author, a license, a source page and an archive link.
+The licenses that get in are `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0`,
+`OGA-BY-3.0` and `MIT`. Only `.png`, `.wav`, `.ogg`, `.mp3`, `.txt` and
+`.md` files go in the manifest; limits are 200 files and 64 MB of kept
+files. `docs/third-party-assets.md` has the curation workflow.
+
+Only members with a forge account in the organization can read the catalog;
+nobody can change it through the API. `warm` is optional but proves the
+archive link and hash and makes the first Add instant. The cache is
+disposable; the `<id>.json` files are the part to back up.
 
 ## 5. Check it
 
@@ -170,7 +214,10 @@ redeems codes on the server named by `StudioServer` in `app.go`; build with
 - Join server: on the VM, `cd ~/collab && bash deploy/update-server.sh`
   (see below).
 - Invites live in `/var/lib/collab/invites.json` and art spending in
-  `/var/lib/collab/spend.jsonl`; back both up.
+  `/var/lib/collab/spend.jsonl`; back both up. The studio library
+  (`/var/lib/collab/library/`) and the third-party catalog
+  (`/var/lib/collab/packs/*.json`) are the other files worth backing up.
+  `packs/cache/` is disposable: it re-downloads on the next Add.
 
 ### The join server
 

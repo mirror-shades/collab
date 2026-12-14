@@ -32,6 +32,7 @@ import (
 //	collab asset sound | music | voice ...
 //	collab asset drafts | add | stop | discard   the Assets tab's drafts (agentcmd.go)
 //	collab asset library ...                    the studio's shared library (librarycmd.go)
+//	collab asset packs ...                      third-party asset packs (packscmd.go)
 //
 // Exit codes: 0 done, 1 failed, 2 art is off or out of credits (no point
 // retrying).
@@ -81,7 +82,7 @@ type assetCmd struct {
 }
 
 func runAssetCommand(args []string, stdout, stderr io.Writer) int {
-	usage := `usage: collab asset status | image | character | animate | tileset | edit | unzoom | sound | music | voice | drafts | add | stop | discard | library (see the collab skill)`
+	usage := `usage: collab asset status | image | character | animate | tileset | edit | unzoom | sound | music | voice | drafts | add | stop | discard | library | packs (see the collab skill)`
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "collab: "+format+"\n", a...)
 		return code
@@ -94,6 +95,9 @@ func runAssetCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if args[0] == "library" {
 		return runLibraryCommand(args[1:], stdout, stderr)
+	}
+	if args[0] == "packs" {
+		return runPacksCommand(args[1:], stdout, stderr)
 	}
 
 	server, token, member := assetServer()

@@ -1,11 +1,12 @@
 <script>
   import { onMount } from 'svelte'
-  import { api, errText, ago } from './api.js'
+  import { api, errText, ago, stamp } from './api.js'
   import Avatar from './Avatar.svelte'
   import Assets from './Assets.svelte'
   import GameSettings from './GameSettings.svelte'
+  import GameHeader from './GameHeader.svelte'
 
-  let { onBack } = $props()
+  let { refreshing = false, onBack } = $props()
 
   // who is on a task, for showing: several accounts can share a name
   const names = (t) => (t.assigned ?? []).map((p) => p.name || p.login).join(', ')
@@ -258,9 +259,13 @@
 </script>
 
 <div class="screen">
-  <header>
+  <GameHeader
+    active={checking || refreshing || busy === 'update' || busy === 'submit'}
+    status={sync?.state === 'current' && !sync.mainBehind ? `Up to date · checked ${ago(sync.checked, now)}` : ''}
+    onLogoClick={onBack}
+  >
     <button class="game" onclick={onBack} title="All games">
-      {status?.game ?? ''}
+      <span>{status?.game ?? ''}</span>
       <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
     </button>
     <button class="gear" onclick={() => (settingsOpen = true)} title="Game settings" aria-label="Game settings">
@@ -276,20 +281,22 @@
     </div>
 
     <span class="sync" title={status?.dir ?? ''}>
-      {#if !sync}
-        Checking...
-      {:else if sync.state === 'behind'}
+      {#if sync?.state === 'behind'}
         <span class="dot new"></span>
         {sync.behind} new update{sync.behind === 1 ? '' : 's'}
         <button class="btn small" onclick={update} disabled={busy === 'update'}>{busy === 'update' ? 'Getting...' : 'Get'}</button>
-      {:else if sync.state === 'current'}
-        <span class="dot"></span><span title="Checked {ago(sync.checked, now)}">Up to date</span>
-      {:else if sync.state === 'offline'}
+      {:else if sync?.state === 'offline'}
         <span class="dot off"></span><span title="Can't reach the server · checked {ago(sync.checked, now)}">Offline</span>
-      {:else}
+      {:else if sync?.state === 'local'}
         Not on the studio server
       {/if}
-      {#if sync?.dirty}<span class="unsaved">· Unsaved work</span>{/if}
+      {#if sync?.mainBehind}
+        <span class="dot new"></span>
+        <span title="You're working on the branch {sync.branch}. Ask your assistant to bring main's changes into it.">
+          {sync.mainBehind} new update{sync.mainBehind === 1 ? '' : 's'} on main
+        </span>
+      {/if}
+      {#if sync?.dirty}<span class="unsaved">Unsaved work</span>{/if}
     </span>
 
     <div class="actions">
@@ -304,14 +311,14 @@
       <!-- greyed out with nothing to send; the wrapper shows why on hover,
            since a disabled button gets no mouse events -->
       <span class="submit-wrap" title={submitInfo?.can ? 'Your change is ready to send' : (submitInfo?.reason ?? '')}>
-      <button class="btn" onclick={openSubmit} disabled={busy === 'submit' || !submitInfo?.can}>
+      <button class="btn" class:submit-ready={submitInfo?.can} onclick={openSubmit} disabled={busy === 'submit' || !submitInfo?.can}>
         <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-3-6z" fill="none" stroke="currentColor" stroke-width="2" /></svg>
         {busy === 'submit' ? 'Sending...' : 'Submit'}
         {#if submitInfo?.can}<span class="dot new" aria-label="ready"></span>{/if}
       </button>
       </span>
     </div>
-  </header>
+  </GameHeader>
 
   {#if view === 'assets'}
     <Assets />
@@ -472,7 +479,7 @@
             <div class="change">
               <div class="head">
                 <span class="subject">{c.subject}</span>
-                <span class="when">{c.author} · {c.when}</span>
+                <span class="when" title={new Date(c.when).toString()}>{c.author} · {stamp(c.when)}</span>
               </div>
               {#each lines(c.body) as l}<p class="body">{l}</p>{/each}
             </div>
@@ -529,17 +536,6 @@
   }
 
   /* ---- top bar ---- */
-  header {
-    height: 64px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 24px;
-    /* the menu button from App sits in the last 72px */
-    padding: 0 72px 0 24px;
-    border-bottom: 1px solid var(--line);
-  }
-
   .game {
     display: flex;
     align-items: center;
@@ -550,6 +546,10 @@
     font-size: 16px;
     font-weight: 600;
     max-width: 320px;
+    min-width: 0;
+  }
+
+  .game span {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -600,7 +600,7 @@
 
   .sync {
     flex: 1;
-    min-width: 0;
+    min-width: max-content;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -633,8 +633,41 @@
     gap: 2px;
   }
 
+  @media (max-width: 1050px) {
+    .views button {
+      padding: 0 9px;
+    }
+
+    .actions .btn {
+      padding: 0 10px;
+    }
+
+    .sync {
+      min-width: fit-content;
+      flex-wrap: wrap;
+      gap: 2px 6px;
+    }
+
+    .sync:has(.btn) {
+      min-width: 185px;
+    }
+
+    .unsaved {
+      flex-basis: 100%;
+    }
+  }
+
   .submit-wrap {
     display: flex;
+  }
+
+  :global(.btn.submit-ready) {
+    background: #e88932;
+    color: #21160d;
+  }
+
+  :global(.btn.submit-ready:hover:not(:disabled)) {
+    background: #f39b45;
   }
 
   :global(.btn.small) {

@@ -63,7 +63,7 @@
   let editing = $state(false)
 
   // the studio's shared library: what other games shared
-  let mode = $state('made') // made | library
+  let mode = $state('made') // made | library | packs
   let library = $state([])
   let libraryMessage = $state('')
   let libraryLoading = $state(false)
@@ -77,6 +77,20 @@
   let libSearch = $state('')
   let libKind = $state('')
 
+  // the third-party catalog: free packs curated on the studio server
+  let packs = $state([])
+  let packsCached = $state(false)
+  let packsMessage = $state('')
+  let packsLoading = $state(false)
+  let packSelectedId = $state('')
+  let packItem = $state(null) // the selected pack, with its files
+  let packFolder = $state('')
+  let packName = $state('')
+  let packOverwrite = $state(false)
+  let packAdding = $state(false)
+  let packSearch = $state('')
+  let packKind = $state('')
+
   // the kinds the library actually holds, in the form's order
   const libraryKindList = $derived(KINDS.map((k) => k.id).filter((id) => library.some((i) => i.kind === id)))
   const shownLibrary = $derived(
@@ -87,6 +101,29 @@
       return [it.name, it.description, it.by, it.game].some((s) => (s ?? '').toLowerCase().includes(q))
     })
   )
+
+  // the pack kinds, in the order the tab shows them
+  const PACK_KINDS = [
+    { id: 'tiles', label: 'Tiles' },
+    { id: 'sprites', label: 'Sprites' },
+    { id: 'ui', label: 'UI' },
+    { id: 'sfx', label: 'Sound' },
+    { id: 'music', label: 'Music' },
+  ]
+  const packKindLabel = (k) => PACK_KINDS.find((x) => x.id === k)?.label ?? k
+  const isPackAudio = (k) => k === 'sfx' || k === 'music'
+  const tagText = (tags) => (tags ?? []).join(' ')
+  const packKindList = $derived(PACK_KINDS.filter((k) => packs.some((p) => p.kind === k.id)))
+  const shownPacks = $derived(
+    packs.filter((p) => {
+      if (packKind && p.kind !== packKind) return false
+      const q = packSearch.trim().toLowerCase()
+      if (!q) return true
+      return [p.id, p.name, p.author, p.description, tagText(p.tags)].some((s) => (s ?? '').toLowerCase().includes(q))
+    })
+  )
+  const fmtBytes = (n) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : n >= 1 << 10 ? `${Math.round(n / (1 << 10))} KB` : `${n} B`)
+  const packThumbURL = (p) => (p?.thumb ? `data:image/png;base64,${p.thumb}` : '')
 
   const kindFolder = (k) => KINDS.find((x) => x.id === k)?.folder ?? 'assets/art'
   const fileURL = (f) =>
@@ -155,6 +192,67 @@
       message = errText(e)
     } finally {
       publishing = false
+    }
+  }
+
+  // third-party packs: list, pick one, add the whole pack
+  async function loadPacks() {
+    packsLoading = true
+    packsMessage = ''
+    try {
+      const cat = await api().PacksList()
+      packs = cat?.packs ?? []
+      packsCached = !!cat?.cached
+      if (packsCached) packsMessage = 'The studio server is not reachable, so this is the catalog from the last time collab phoned home. Adding needs the server again.'
+    } catch (e) {
+      packs = []
+      packsMessage = errText(e)
+    } finally {
+      packsLoading = false
+    }
+  }
+
+  function showPacks() {
+    mode = 'packs'
+    selectedId = ''
+    if (!packs.length) loadPacks()
+  }
+
+  function selectPack(id) {
+    packSelectedId = id
+    packItem = null
+    packOverwrite = false
+    const p = packs.find((x) => x.id === id)
+    if (p) {
+      packFolder = p.folder
+      packName = p.id
+    }
+    api()
+      .PacksShow(id)
+      .then((it) => {
+        if (packSelectedId !== id) return
+        packItem = it
+        packFolder = it.folder
+        packName = it.id
+      })
+      .catch((e) => {
+        packsMessage = errText(e)
+        packSelectedId = ''
+      })
+  }
+
+  async function addFromPacks() {
+    if (!packItem || packAdding) return
+    packAdding = true
+    packsMessage = ''
+    try {
+      const where = await api().PacksAdd(packItem.id, packFolder, packName, packOverwrite)
+      packsMessage = `Added to the game at ${where}. The credit is in CREDITS.md; commit it with your work.`
+      packOverwrite = false
+    } catch (e) {
+      packsMessage = errText(e)
+    } finally {
+      packAdding = false
     }
   }
 
@@ -390,8 +488,10 @@
       <div class="modes" role="tablist" aria-label="Which assets">
         <button role="tab" aria-selected={mode === 'made'} class:on={mode === 'made'} onclick={() => { mode = 'made'; selectedId = '' }}>Made in this game</button>
         <button role="tab" aria-selected={mode === 'library'} class:on={mode === 'library'} onclick={showLibrary}>Studio library</button>
+        <button role="tab" aria-selected={mode === 'packs'} class:on={mode === 'packs'} onclick={showPacks}>Third-party assets</button>
       </div>
 
+      {#if mode === 'made'}
       <div class="kinds" role="radiogroup" aria-label="What to make">
         {#each kinds as k (k.id)}
           <button role="radio" aria-checked={kind === k.id} class:on={kind === k.id} onclick={() => pickKind(k.id)}>{k.label}</button>
@@ -509,6 +609,12 @@
       <button class="btn primary big" onclick={generate} disabled={!canGenerate}>
         {starting ? 'Starting...' : 'Generate'}
       </button>
+      {/if}
+      {#if mode !== 'made'}
+        <p class="sub browse-hint">
+          {mode === 'library' ? 'Assets shared by the studio’s other games.' : 'Free art and sound curated on the studio server, ready to add whole.'}
+        </p>
+      {/if}
     </div>
   </aside>
 
@@ -609,6 +715,103 @@
                 : library.length
                   ? 'Nothing matches.'
                   : 'The studio library is empty. Share something from an asset made here.'}
+            </p>
+          {/each}
+        </div>
+      {/if}
+    {:else if mode === 'packs'}
+      {#if packsMessage}
+        <div class="message">
+          <p>{packsMessage}</p>
+          <button class="close" aria-label="Dismiss" onclick={() => (packsMessage = '')}>
+            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+        </div>
+      {/if}
+
+      {#if packSelectedId && packItem}
+        <article class="detail">
+          <button class="back" onclick={() => { packSelectedId = ''; packItem = null }}>← Third-party assets</button>
+          <h1>{packItem.name}</h1>
+          <p class="sub">
+            {packKindLabel(packItem.kind)} · {packItem.author} · {packItem.license}
+            {packItem.file_count ? ` · ${packItem.file_count} files, ${fmtBytes(packItem.bytes)}` : ''}
+          </p>
+          {#if packItem.description}<p class="desc">{packItem.description}</p>{/if}
+          {#if packItem.tags?.length}
+            <p class="tags">{#each packItem.tags as t (t)}<span>{t}</span>{/each}</p>
+          {/if}
+
+          {#if packThumbURL(packItem)}
+            <div class="preview"><img class="pixel" src={packThumbURL(packItem)} alt="" /></div>
+          {:else if isPackAudio(packItem.kind)}
+            <p class="sub">♪ A sound pack.</p>
+          {/if}
+
+          <section class="files">
+            <h2>Files</h2>
+            <ul>
+              {#each packItem.files ?? [] as f (f.path)}
+                <li><span>{f.path}</span><span class="sub">{fmtBytes(f.size)}</span></li>
+              {/each}
+            </ul>
+          </section>
+
+          <p class="sub source-line">From {packItem.source} · {packItem.license}</p>
+
+          <section class="add">
+            <h2>Add to the game</h2>
+            <div class="row">
+              <input bind:value={packFolder} aria-label="Folder in the game" placeholder="assets/art/tiles" />
+            </div>
+            <div class="row">
+              <input bind:value={packName} aria-label="Name" placeholder="pack-name" />
+              <button class="btn primary" onclick={addFromPacks} disabled={packAdding || !packName.trim()}>{packAdding ? 'Adding...' : packOverwrite ? 'Replace' : 'Add'}</button>
+            </div>
+            <p class="sub">
+              Goes in as {packFolder || '(the game folder)'}/{packName || packItem.id}/ with {packItem.files?.length ?? 0} files. Adding credits it in CREDITS.md.
+              {#if /already exists/.test(packsMessage)}
+                · <label class="check inline"><input type="checkbox" bind:checked={packOverwrite} /> Replace what's there</label>
+              {/if}
+            </p>
+          </section>
+        </article>
+      {:else if packSelectedId}
+        <p class="empty">Reading the pack...</p>
+      {:else}
+        <div class="filters">
+          <input bind:value={packSearch} placeholder="Search third-party assets" aria-label="Search third-party assets" />
+          <select bind:value={packKind} aria-label="Filter by kind">
+            <option value="">Any kind</option>
+            {#each packKindList as k (k.id)}
+              <option value={k.id}>{k.label}</option>
+            {/each}
+          </select>
+        </div>
+        <div class="gallery">
+          {#each shownPacks as p (p.id)}
+            <button class="tile" onclick={() => selectPack(p.id)}>
+              <span class="thumb">
+                {#if packThumbURL(p)}
+                  <img class="pixel" src={packThumbURL(p)} alt="" />
+                {:else if isPackAudio(p.kind)}
+                  <span class="note">♪</span>
+                {:else}
+                  <span class="none">!</span>
+                {/if}
+              </span>
+              <span class="tname">{p.name}</span>
+              <span class="tmeta">{packKindLabel(p.kind)} · {p.author}{p.bytes ? ` · ${fmtBytes(p.bytes)}` : ''}</span>
+            </button>
+          {:else}
+            <p class="empty">
+              {packsLoading
+                ? 'Reading the catalog...'
+                : packs.length
+                  ? 'Nothing matches.'
+                  : packsCached
+                    ? 'The last catalog has no packs in it.'
+                    : 'No third-party assets yet. Whoever runs the studio server can add packs.'}
             </p>
           {/each}
         </div>
@@ -781,6 +984,7 @@
 
   .modes {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
   }
 
@@ -795,6 +999,11 @@
     background: var(--raised);
     color: var(--text);
     font-weight: 600;
+  }
+
+  .browse-hint {
+    margin-top: 16px;
+    line-height: 1.5;
   }
 
   .filters {
@@ -1099,6 +1308,57 @@
     width: 192px;
     height: 192px;
     object-fit: contain;
+  }
+
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 12px 0 0;
+  }
+
+  .tags span {
+    padding: 2px 8px;
+    font-size: 12px;
+    color: var(--dim);
+    background: var(--raised);
+    border-radius: 999px;
+  }
+
+  .files {
+    margin-top: 20px;
+    max-width: 560px;
+  }
+
+  .files ul {
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .files li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 10px;
+    font-size: 13px;
+    border-top: 1px solid var(--line);
+  }
+
+  .files li:first-child {
+    border-top: 0;
+  }
+
+  .files li span:first-child {
+    overflow-wrap: anywhere;
+  }
+
+  .source-line {
+    margin-top: 12px;
+    overflow-wrap: anywhere;
   }
 
   .pics {

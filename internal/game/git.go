@@ -64,11 +64,26 @@ func IsDirty(dir string) (bool, error) {
 
 // Upstream finds the branch this one tracks, falling back to origin/main or origin/master.
 func Upstream(dir string) string {
-	if out, err := GitOut(dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err == nil && out != "" {
-		return out
+	if t := Tracking(dir); t != "" {
+		return t
 	}
+	return MainRef(dir)
+}
+
+// Tracking is the server branch this one tracks, or "" when it tracks none.
+func Tracking(dir string) string {
+	out, err := GitOut(dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+// MainRef is the game's main branch as last fetched from the server:
+// origin/main, or origin/master in an older game, or "" when neither is there.
+func MainRef(dir string) string {
 	for _, cand := range []string{"origin/main", "origin/master"} {
-		if _, err := GitOut(dir, "rev-parse", "--verify", cand); err == nil {
+		if _, err := GitOut(dir, "rev-parse", "--verify", "--quiet", cand); err == nil {
 			return cand
 		}
 	}
@@ -222,7 +237,7 @@ func ForgetCredentials(forgeURL, username string) error {
 type Change struct {
 	Hash    string `json:"hash"`
 	Author  string `json:"author"`
-	When    string `json:"when"`
+	When    string `json:"when"` // when it was committed, RFC 3339 with the committer's offset
 	Subject string `json:"subject"`
 	Body    string `json:"body"`
 }
@@ -231,7 +246,9 @@ type Change struct {
 func History(dir string, n int) ([]Change, error) {
 	const sep, end = "\x1f", "\x1e"
 	out, err := GitOut(dir, "log", "-n", strconv.Itoa(n), "--no-merges",
-		"--format=%h"+sep+"%an"+sep+"%cr"+sep+"%s"+sep+"%b"+end)
+		// %cI, not %cr: "3 hours ago" is counted from this computer's
+		// clock, so two people with clocks apart saw different times
+		"--format=%h"+sep+"%an"+sep+"%cI"+sep+"%s"+sep+"%b"+end)
 	if err != nil {
 		return nil, err
 	}

@@ -1,116 +1,74 @@
-# Free asset library
+# Studio asset library
 
-Status: built: server (`internal/server/library.go`, `collab-server library`),
-app client (`internal/library`) and the assistant command
-(`collab asset library`). House rules in AGENTS.md ("Free asset packs").
-Not built: a Library panel in the window (see "Later").
+Status: built: server (`internal/server/library.go`), app
+(`libraryapp.go`, `internal/art/library.go`), assistant (`librarycmd.go`)
+and the Assets tab's "Studio library" mode. Third-party packs are a
+separate catalog: see `docs/third-party-assets.md`.
 
 ## Goal
 
-A friend asks their assistant for "some platformer tiles" or "a coin
-sound", and the assistant pulls a free pack from the studio server into
-the game: files in the right place, license and author recorded, nothing
-to download by hand and no account anywhere.
-
-The packs are free assets the studio collects (Kenney, OpenGameArt,
-itch.io CC0 packs, ...). The server keeps one copy, and every member can
-read it.
+One game makes a knight, a coin sound or a grass tileset; another game
+picks it from the Assets tab and has it in a click. Nothing is downloaded
+by hand and nobody needs an account beyond their studio one.
 
 ## Shape
 
 ```
-assistant ──"$COLLAB_APP" asset library ...──► collab.exe ──GET /api/library/*──► collab-server
-                                                     │  (forge token as auth)      (holds the packs,
-                                                     ▼                              serves the files)
-                                          assets/library/<pack>/  (+ library.json with the credit)
+Assets tab / assistant ──► collab.exe ──GET|POST|DELETE /api/library*──► collab-server
+                               │  (forge token as auth)                    (data/library/<id>/:
+                               ▼                                           item.json + files)
+                    <folder>/<name>/  + asset.json
 ```
 
 ## Server
 
-### Config
+- Files live in `$COLLAB_DATA/library/<id>/` with an `item.json`. The
+  library is always on: it only stores and hands back files, so it works
+  with art generation off and needs no key.
+- Ids look like `20261213-175314-a1b2c3`; they are made by the server.
+- Limits: 32 files per entry, `.png`, `.wav`, `.ogg` or `.mp3`, and the
+  same 8 MB body cap as the art routes.
+- A list answer carries metadata and one small preview picture; a single
+  entry's answer carries the files as base64.
 
-`COLLAB_LIBRARY` (or `--library`) is the folder of packs; it defaults to
-`$COLLAB_DATA/library`. The library is always on: it has no API key.
+Routes, guarded by the same forge-token member check as `/api/assets`:
 
-### A pack on disk
-
-```
-<library>/<id>/
-  pack.json        name, author, license, source, description, tags, added
-  tiles/grass.png  the files, as they came
-  ...
-```
-
-`pack.json` is written by `collab-server library add`; the file list is
-indexed from the folder, so dropping files in by hand also works (but
-`pack.json` must exist). The folder name is the pack id: lowercase
-letters, digits, `-` and `_`.
-
-The server rescans when the library folder changes, so packs added while
-it runs show up without a restart.
-
-### Auth
-
-`Authorization: token <forge token>`, the token the app already has. The
-server resolves it with Forgejo `GET /api/v1/user` and checks the member
-is in the org, exactly like art generation. No new credential.
-
-### Endpoints
-
-| Endpoint | Returns |
+| Route | Does |
 |---|---|
-| `GET /api/library?q=&tag=` | `{packs:[{id,name,author,license,source,description,tags,file_count,bytes}]}` |
-| `GET /api/library/{id}` | the pack with `files:[{path,size}]` |
-| `GET /api/library/{id}/files/{path}` | one file, byte for byte |
+| `GET /api/library` | every entry, newest first, with a thumbnail |
+| `GET /api/library/{id}` | one entry with its files |
+| `POST /api/library` | share an entry (`kind`, `name`, `description`, `files`, ...) |
+| `DELETE /api/library/{id}` | remove an entry |
 
-- Read only: nothing under `/api/` changes the library.
-- The file route refuses any path that leaves the pack folder, including
-  encoded `..`, and never serves `pack.json`.
-- Missing packs and files are 404 with a JSON `error`; a server from
-  before this feature answers a plain 404, which the app reads as "no
-  library".
-
-### Adding packs (whoever runs the server)
-
-```sh
-collab-server library add <folder> --id ID --name NAME \
-  [--author ...] [--license ...] [--source URL] [--description ...] \
-  [--tags a,b] [--replace]
-collab-server library list
-collab-server library remove <id>
-```
-
-`add` copies to a temporary folder and swaps it in, so a half-copied pack
-is never visible. `--replace` updates an existing id.
+Only the member who shared an entry may remove it.
 
 ## App and assistant
 
-The assistant runs these in the game folder:
+The window's methods are `LibraryList`, `LibraryShow`, `LibraryAdd`,
+`LibraryPublish` and `LibraryRemove`; both the window and the assistant go
+through the same copy helper, so they behave alike.
 
 ```sh
-"$COLLAB_APP" asset library                       # list (same as: library list)
-"$COLLAB_APP" asset library knight                 # search names, tags, descriptions
-"$COLLAB_APP" asset library list --tag tiles
-"$COLLAB_APP" asset library get <pack>             # into assets/library/<pack>/
-"$COLLAB_APP" asset library get <pack> --into assets/art/tiles --force
+"$COLLAB_APP" asset library list [--kind K] [--search "words"]
+"$COLLAB_APP" asset library show <id>
+"$COLLAB_APP" asset library add <id> <folder> [name] [--replace]
+"$COLLAB_APP" asset drafts          # this game's ready drafts
+"$COLLAB_APP" asset library publish <draft> [--name N]
+"$COLLAB_APP" asset library remove <id>
 ```
 
-`get` downloads every file and writes `library.json` next to them with the
-pack's name, author, license and source. It refuses an existing folder
-unless `--force`. Exit code 2 means the server has no library (or is out
-of reach for good): say so and carry on.
+Adding one file writes `<folder>/<name>.<ext>`; adding several writes
+`<folder>/<name>/` with an `asset.json` that records where they came from.
+An existing destination is refused unless `--replace`.
 
-## House rules
+## Window
 
-AGENTS.md tells the assistant to:
-
-- use the library before generating art when a free pack fits;
-- credit every pack in `CREDITS.md`: file, author, license, link;
-- keep `library.json` with the files (it is the record);
-- not edit the pack's files in place; copy what the game uses.
+The Assets tab has a "Studio library" mode: a grid of previews, search and
+kind filters, a detail view with playback/preview, and Add to the game. A
+ready draft also has "Share with the studio".
 
 ## Later
 
-- A Library panel in the Art tab (browse, preview, add with a click).
-- Per-pack download progress and sizes in the app.
-- Tags and search in the window.
+- Editing a shared entry (rename, description) without re-sharing.
+- Per-kind default folders remembered from the last add.
+- Seeing who used an entry and in which games.

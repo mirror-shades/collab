@@ -62,6 +62,9 @@ type Server struct {
 	Games *Games
 	// Library is the studio's shared asset library; nil leaves it off.
 	Library *Library
+	// Packs is the curated catalog of third-party asset packs; nil leaves
+	// it off.
+	Packs *Packs
 }
 
 // New builds a join server.
@@ -87,6 +90,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Library != nil {
 		s.Library.routes(mux)
+	}
+	if s.Packs != nil {
+		s.Packs.routes(mux)
 	}
 	return mux
 }

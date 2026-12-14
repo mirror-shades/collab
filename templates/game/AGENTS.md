@@ -271,10 +271,16 @@ You edit `.tscn` and `.tres` as text, so:
 - Never merge binary files. If one conflicts, stop and ask which version to keep.
 - Only use outside assets that are clearly free to use (CC0, CC-BY, or made
   by the team). Add each one to `CREDITS.md`: file, author, license, link.
+- Before making art or sound, or asking the person to find some, check the
+  launcher's curated free packs: `"$COLLAB_APP" asset packs`. Adding one
+  copies the whole pack, writes `library.json` and puts its credit in
+  `CREDITS.md`; keep both with the files and don't credit it twice.
 - You may make simple placeholder art in code or as basic shapes; say it's
   a placeholder.
 - The launcher can make pixel art, sound, music and voices, and share them
   between the studio's games: see the collab skill.
+- For 3D models, the collab skill's `blender.md` explains how to use
+  `"$COLLAB_APP" blender` with the person's local Blender scene.
 
 ## Never commit
 

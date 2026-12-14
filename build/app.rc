@@ -1,6 +1,9 @@
 // Windows resources for collab.exe: icon, manifest, version info.
 // build.go compiles this into rsrc_windows_amd64.syso with windres.
-1 ICON "appicon.ico"
+// Wails uses 3 for the title bar and IDI_APPLICATION for the window class.
+3 ICON "appicon.ico"
+32512 ICON "appicon.ico"
+
 1 24 "app.manifest"
 
 1 VERSIONINFO

@@ -12,3 +12,10 @@ export function ago(ms, now = Date.now()) {
   if (m < 60) return `${m}m ago`
   return `${Math.round(m / 60)}h ago`
 }
+
+// stamp formats an RFC 3339 time as a date and time on this computer's
+// clock, e.g. "Dec 13, 2026, 2:05 PM", or returns it as it is if it isn't one.
+export function stamp(iso) {
+  const d = new Date(iso)
+  return isNaN(d) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}

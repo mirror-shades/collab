@@ -23,9 +23,10 @@ in PowerShell end each with `| Out-String`, or the output is lost.
 - Show it in the game (hook it up, then ask them to press PLAY), not as
   file names. If they want changes, generate again with a changed
   description, or `edit` it; don't hand-edit the pixels.
-- Before making something, check whether the studio library already has
-  it (`asset library list --search "knight"`); adding it from there costs
-  nothing.
+- Before making something, check what is already to hand: third-party
+  packs (`asset packs "knight"`; free, curated by the studio) and the
+  studio library (`asset library list --search "knight"`; shared by other
+  games). Adding either costs nothing.
 
 ## Running the commands
 
@@ -187,3 +188,33 @@ what another game shared. The person browses it in the Assets tab under
 - Adding, sharing and removing change what other people see: do them when
   the person asks, not on your own. Wire an added asset into the game, then
   commit it with your work like any other file.
+
+## Third-party asset packs
+
+The studio server keeps a catalog of free packs (Kenney and the like) for
+tiles, sprites, UI, sound effects and music. The person browses them in the
+Assets tab under **Third-party assets**. They are the first place to look
+before making new art or asking the person to find some.
+
+```sh
+"$COLLAB_APP" asset packs                      # every pack
+"$COLLAB_APP" asset packs dungeon              # search names, tags, descriptions
+"$COLLAB_APP" asset packs --tag tiles
+"$COLLAB_APP" asset packs show <id>
+"$COLLAB_APP" asset packs add <id> [--into folder] [--name n] [--force]
+```
+
+- `add` copies the whole pack into `<folder>/<name>/`, defaulting to the
+  kind's folder (`assets/art/tiles`, `assets/art/characters`,
+  `assets/art/ui`, `assets/audio/sfx`, `assets/audio/music`) and the pack
+  id. It writes `library.json` and adds the credit line to `CREDITS.md`.
+  Keep both; don't credit the pack again by hand.
+- A pack can hold many files. Use what the game needs; don't edit the
+  pack's files in place, and don't move them around after they are added.
+  Wire them into the game where they are and commit them like any asset.
+- `list`, `--tag` and `show` only read. Use `--json` for exact fields.
+- Exit code 2 means the studio server has no pack catalog. Say so once and
+  carry on with a placeholder or another plan.
+- Add packs only when the person asks or agrees, like any other asset. A
+  pack whose license is CC-BY still needs its credit; the launcher writes
+  it, so leave that line alone.

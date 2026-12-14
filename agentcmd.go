@@ -28,6 +28,7 @@ import (
 //	collab history [N]                 the latest changes
 //	collab submit ["title"] [-]        SUBMIT (description from stdin)
 //	collab build [task]                BUILD: open another assistant window
+//	collab blender ...                 local MCP for Blender (blendercmd.go)
 //	collab game show | rename "Name" | describe "text"|- | archive
 //	collab games list | download <game> | new "Name" 2d|3d ["description"]
 //	collab games inspect <folder> | add <folder> [--name N] [--description D] [--leave F]...
@@ -45,7 +46,7 @@ import (
 var agentCommands = map[string]bool{
 	"help": true, "status": true, "play": true, "update": true, "history": true,
 	"submit": true, "build": true, "game": true, "games": true, "profile": true,
-	"setup": true, "join": true, "app": true,
+	"setup": true, "join": true, "app": true, "blender": true,
 }
 
 const agentUsage = `usage: collab <command> (the collab skill has them all)
@@ -57,6 +58,8 @@ const agentUsage = `usage: collab <command> (the collab skill has them all)
   asset drafts | add <draft> <folder> [name] [--replace] | stop <draft> | discard <draft>
   asset library list [--kind K] [--search "words"] | show <id> | add <id> <folder> [name] [--replace]
   asset library publish <draft> [--name N] | remove <id>
+  blender setup [--addons-dir DIR] | status | tools [name] | call <name> [JSON|-] | exec - | install-addon [--addons-dir DIR] | mcp
+  blender skills [query] | skill <name|path>
   game show | rename "Name" | describe "text"|- | archive
   games list | download <game> | new "Name" 2d|3d ["description"] | inspect <folder>
   games add <folder> [--name "Name"] [--description "text"] [--leave folder]... | restore <game>
@@ -64,7 +67,7 @@ const agentUsage = `usage: collab <command> (the collab skill has them all)
   setup show | check | name "Name" | assistant <id> | terminal <cmd> | folder <dir> | install git|lfs | shortcut | reset --yes
   join <invite> ["name"] | join --check <invite>
   app version | update
-Add --json to print what a command reads as JSON.`
+Add --json to print what a command reads as JSON. The blender mcp command uses stdio directly.`
 
 // agentApp is the App for one command. It works on the game the command
 // runs in (the assistant's), or else the one the window last opened, and
@@ -145,8 +148,13 @@ func runAgentCommand(name string, args []string, stdin io.Reader, stdout, stderr
 		fmt.Fprintln(stdout, agentUsage)
 		return 0
 	}
-	c.a = agentApp()
-	c.a.say = func(line string) { fmt.Fprintln(stdout, line) }
+	if name == "blender" {
+		// Blender needs local tools, but no game, git or studio account.
+		os.Setenv("PATH", game.PathWithExtras())
+	} else {
+		c.a = agentApp()
+		c.a.say = func(line string) { fmt.Fprintln(stdout, line) }
+	}
 
 	var err error
 	switch name {
@@ -166,6 +174,8 @@ func runAgentCommand(name string, args []string, stdin io.Reader, stdout, stderr
 		err = c.submit()
 	case "build":
 		err = c.build()
+	case "blender":
+		err = c.blender()
 	case "game":
 		err = c.gameCmd()
 	case "games":
@@ -240,6 +250,7 @@ type AgentStatus struct {
 	Branch      string `json:"branch"`
 	Sync        string `json:"sync"` // current, behind, offline, local
 	Behind      int    `json:"behind"`
+	MainBehind  int    `json:"mainBehind"` // on a branch: changes to main not merged into it yet
 	Unsaved     bool   `json:"unsaved"` // uncommitted changes
 	CanSubmit   bool   `json:"canSubmit"`
 	SubmitNote  string `json:"submitNote"` // why not, or the suggested title
@@ -259,7 +270,7 @@ func (c *agentCmd) status() error {
 	s := AgentStatus{
 		Game: st.Game, Folder: st.Dir, Me: st.Me, Login: st.BoardMe,
 		Task:   strings.TrimPrefix(strings.TrimSpace(os.Getenv("COLLAB_TASK")), "#"),
-		Branch: game.Branch(st.Dir), Sync: sy.State, Behind: sy.Behind, Unsaved: sy.Dirty,
+		Branch: game.Branch(st.Dir), Sync: sy.State, Behind: sy.Behind, MainBehind: sy.MainBehind, Unsaved: sy.Dirty,
 		CanSubmit: sub.Can, SubmitNote: sub.Reason, EngineReady: !st.EngineMissing,
 	}
 	if sub.Can {
@@ -282,6 +293,9 @@ func (c *agentCmd) status() error {
 			fmt.Fprintln(w, "Updates: could not reach the server")
 		default:
 			fmt.Fprintln(w, "Updates: this copy is not on the studio server")
+		}
+		if s.MainBehind > 0 {
+			fmt.Fprintf(w, "Main: %d change(s) on main not in this branch yet (git fetch origin, then git merge origin/main)\n", s.MainBehind)
 		}
 		fmt.Fprintf(w, "Unsaved changes: %s\n", yesNo(s.Unsaved))
 		if s.CanSubmit {
@@ -326,7 +340,11 @@ func (c *agentCmd) history() error {
 	}
 	return c.out(list, func() {
 		for _, ch := range list {
-			fmt.Fprintf(c.stdout, "%s  %-14s  %s  %s\n", ch.Hash, ch.When, ch.Author, ch.Subject)
+			when := ch.When
+			if t, err := time.Parse(time.RFC3339, when); err == nil {
+				when = t.Local().Format("2006-01-02 15:04")
+			}
+			fmt.Fprintf(c.stdout, "%s  %s  %s  %s\n", ch.Hash, when, ch.Author, ch.Subject)
 		}
 	})
 }
