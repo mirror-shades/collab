@@ -62,22 +62,7 @@
   let change = $state('') // what to change, for Edit
   let editing = $state(false)
 
-  // the studio's shared library: what other games shared
-  let mode = $state('made') // made | library | packs
-  let library = $state([])
-  let libraryMessage = $state('')
-  let libraryLoading = $state(false)
-  let librarySelectedId = $state('')
-  let libraryItem = $state(null) // the selected entry, with its files
-  let libFolder = $state('assets/art')
-  let libName = $state('')
-  let libOverwrite = $state(false)
-  let libAdding = $state(false)
-  let publishing = $state(false)
-  let libSearch = $state('')
-  let libKind = $state('')
-  let searchTimer = 0
-  let searchSeq = 0
+  let mode = $state('made') // made | packs
 
   // the third-party catalog: free packs curated on the studio server
   let packs = $state([])
@@ -115,89 +100,6 @@
   )
   const fmtBytes = (n) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : n >= 1 << 10 ? `${Math.round(n / (1 << 10))} KB` : `${n} B`)
   const packThumbURL = (p) => (p?.thumb ? `data:image/png;base64,${p.thumb}` : '')
-
-  const kindFolder = (k) => KINDS.find((x) => x.id === k)?.folder ?? 'assets/art'
-  const fileURL = (f) =>
-    `data:${{ png: 'image/png', wav: 'audio/wav', ogg: 'audio/ogg', mp3: 'audio/mpeg' }[f.ext] ?? 'application/octet-stream'};base64,${f.data}`
-  const thumbURL = (it) => (it.thumb ? `data:image/png;base64,${it.thumb}` : '')
-
-  async function loadLibrary(q = libSearch, k = libKind) {
-    const seq = ++searchSeq
-    libraryLoading = true
-    libraryMessage = ''
-    try {
-      const found = (await api().LibraryList(q.trim(), k)) ?? []
-      if (seq !== searchSeq) return
-      library = found
-    } catch (e) {
-      if (seq !== searchSeq) return
-      library = []
-      libraryMessage = errText(e)
-    } finally {
-      if (seq === searchSeq) libraryLoading = false
-    }
-  }
-
-  // search the studio library as you type; the server ranks the matches
-  $effect(() => {
-    const q = libSearch
-    const k = libKind
-    if (mode !== 'library') return
-    clearTimeout(searchTimer)
-    searchTimer = setTimeout(() => loadLibrary(q, k), 250)
-    return () => clearTimeout(searchTimer)
-  })
-
-  function showLibrary() {
-    mode = 'library'
-    selectedId = ''
-  }
-
-  function selectLibrary(id) {
-    librarySelectedId = id
-    libraryItem = null
-    libOverwrite = false
-    const it = library.find((i) => i.id === id)
-    if (it) {
-      libFolder = kindFolder(it.kind)
-      libName = it.name
-    }
-    api()
-      .LibraryShow(id)
-      .then((i) => librarySelectedId === id && (libraryItem = i))
-      .catch((e) => (libraryMessage = errText(e)))
-  }
-
-  async function addFromLibrary() {
-    if (!libraryItem || libAdding) return
-    libAdding = true
-    libraryMessage = ''
-    try {
-      const where = await api().LibraryAdd(libraryItem.id, libFolder, libName, libOverwrite)
-      libraryMessage = `Added to the game as ${where}. Commit it with your work (or ask your assistant to hook it up).`
-      libOverwrite = false
-    } catch (e) {
-      libraryMessage = errText(e)
-    } finally {
-      libAdding = false
-    }
-  }
-
-  // share the selected draft with the studio's other games
-  async function publish() {
-    if (!selected || publishing) return
-    publishing = true
-    message = ''
-    try {
-      const it = await api().LibraryPublish(selected.id)
-      message = `Shared with the studio as ${it.name}. Other games can pick it in the library.`
-      await loadLibrary()
-    } catch (e) {
-      message = errText(e)
-    } finally {
-      publishing = false
-    }
-  }
 
   // third-party packs: list, pick one, add the whole pack
   async function loadPacks() {
@@ -490,9 +392,8 @@
   <aside>
     <div class="form">
       <div class="modes" role="tablist" aria-label="Which assets">
-        <button role="tab" aria-selected={mode === 'made'} class:on={mode === 'made'} onclick={() => { mode = 'made'; selectedId = '' }}>Made in this game</button>
-        <button role="tab" aria-selected={mode === 'library'} class:on={mode === 'library'} onclick={showLibrary}>Studio library</button>
-        <button role="tab" aria-selected={mode === 'packs'} class:on={mode === 'packs'} onclick={showPacks}>Third-party assets</button>
+        <button role="tab" aria-selected={mode === 'made'} class:on={mode === 'made'} onclick={() => { mode = 'made'; selectedId = '' }}>Generate assets</button>
+        <button role="tab" aria-selected={mode === 'packs'} class:on={mode === 'packs'} onclick={showPacks}>Download assets</button>
       </div>
 
       {#if mode === 'made'}
@@ -616,7 +517,7 @@
       {/if}
       {#if mode !== 'made'}
         <p class="sub browse-hint">
-          {mode === 'library' ? 'Assets shared by the studio’s other games.' : 'Free art and sound curated on the studio server, ready to add whole.'}
+          Free art and sound curated on the studio server, ready to add whole.
         </p>
       {/if}
     </div>
@@ -632,98 +533,7 @@
       </div>
     {/if}
 
-    {#if mode === 'library'}
-      {#if libraryMessage}
-        <div class="message">
-          <p>{libraryMessage}</p>
-          <button class="close" aria-label="Dismiss" onclick={() => (libraryMessage = '')}>
-            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" /></svg>
-          </button>
-        </div>
-      {/if}
-
-      {#if librarySelectedId && libraryItem}
-        <article class="detail">
-          <button class="back" onclick={() => { librarySelectedId = ''; libraryItem = null }}>← Studio library</button>
-          <h1>{libraryItem.name}</h1>
-          <p class="sub">
-            {kindLabel(libraryItem.kind)}{libraryItem.by ? ` · shared by ${libraryItem.by}` : ''}{libraryItem.game ? ` · from ${libraryItem.game}` : ''}
-          </p>
-          {#if libraryItem.description}<p class="desc">{libraryItem.description}</p>{/if}
-
-          {#if isAudio(libraryItem.kind)}
-            <div class="player">
-              {#each libraryItem.files as f (f.name)}
-                <!-- svelte-ignore a11y_media_has_caption -->
-                <audio controls src={fileURL(f)}></audio>
-                <span class="sub">{f.name}</span>
-              {/each}
-            </div>
-          {:else}
-            <div class="pics" class:many={libraryItem.files.length > 1}>
-              {#each libraryItem.files as f (f.name)}
-                <figure>
-                  <img class="pixel" src={fileURL(f)} alt={f.name} />
-                  <figcaption>{f.name}</figcaption>
-                </figure>
-              {/each}
-            </div>
-          {/if}
-
-          <section class="add">
-            <h2>Add to the game</h2>
-            <div class="row">
-              <input bind:value={libFolder} aria-label="Folder in the game" placeholder="assets/art" />
-            </div>
-            <div class="row">
-              <input bind:value={libName} aria-label="Name" placeholder="name" />
-              <button class="btn primary" onclick={addFromLibrary} disabled={libAdding || !libName.trim()}>{libAdding ? 'Adding...' : libOverwrite ? 'Replace' : 'Add'}</button>
-            </div>
-            <p class="sub">
-              Goes in as {libFolder || '(the game folder)'}/{libName || 'name'}{libraryItem.files.length > 1 ? '/' : '.' + libraryItem.files[0].name.split('.').pop()}
-              {#if /already exists/.test(libraryMessage)}
-                · <label class="check inline"><input type="checkbox" bind:checked={libOverwrite} /> Replace what's there</label>
-              {/if}
-            </p>
-          </section>
-        </article>
-      {:else}
-        <div class="filters">
-          <input bind:value={libSearch} placeholder="Search the library" aria-label="Search the library" />
-          <select bind:value={libKind} aria-label="Filter by kind">
-            <option value="">Any kind</option>
-            {#each kinds as k (k.id)}
-              <option value={k.id}>{k.label}</option>
-            {/each}
-          </select>
-        </div>
-        <div class="gallery">
-          {#each library as it (it.id)}
-            <button class="tile" onclick={() => selectLibrary(it.id)}>
-              <span class="thumb">
-                {#if thumbURL(it)}
-                  <img class="pixel" src={thumbURL(it)} alt="" />
-                {:else if isAudio(it.kind)}
-                  <span class="note">♪</span>
-                {:else}
-                  <span class="none">!</span>
-                {/if}
-              </span>
-              <span class="tname">{it.name}</span>
-              <span class="tmeta">{kindLabel(it.kind)}{it.by ? ` · ${it.by}` : ''}</span>
-            </button>
-          {:else}
-            <p class="empty">
-              {libraryLoading
-                ? 'Searching the library...'
-                : libSearch.trim() || libKind
-                  ? 'Nothing matches.'
-                  : 'The studio library is empty. Share something from an asset made here.'}
-            </p>
-          {/each}
-        </div>
-      {/if}
-    {:else if mode === 'packs'}
+    {#if mode === 'packs'}
       {#if packsMessage}
         <div class="message">
           <p>{packsMessage}</p>
@@ -735,7 +545,7 @@
 
       {#if packSelectedId && packItem}
         <article class="detail">
-          <button class="back" onclick={() => { packSelectedId = ''; packItem = null }}>← Third-party assets</button>
+          <button class="back" onclick={() => { packSelectedId = ''; packItem = null }}>← Download assets</button>
           <h1>{packItem.name}</h1>
           <p class="sub">
             {packKindLabel(packItem.kind)} · {packItem.author} · {packItem.license}
@@ -784,7 +594,7 @@
         <p class="empty">Reading the pack...</p>
       {:else}
         <div class="filters">
-          <input bind:value={packSearch} placeholder="Search third-party assets" aria-label="Search third-party assets" />
+          <input bind:value={packSearch} placeholder="Search assets to download" aria-label="Search assets to download" />
           <select bind:value={packKind} aria-label="Filter by kind">
             <option value="">Any kind</option>
             {#each packKindList as k (k.id)}
@@ -815,7 +625,7 @@
                   ? 'Nothing matches.'
                   : packsCached
                     ? 'The last catalog has no packs in it.'
-                    : 'No third-party assets yet. Whoever runs the studio server can add packs.'}
+                    : 'Nothing to download yet. Whoever runs the studio server can add packs.'}
             </p>
           {/each}
         </div>
@@ -914,9 +724,6 @@
           {/if}
           {#if selected.status === 'drawing'}
             <button class="btn" onclick={stop}>Stop</button>
-          {/if}
-          {#if selected.status === 'ready'}
-            <button class="btn" onclick={publish} disabled={publishing}>{publishing ? 'Sharing...' : 'Share with the studio'}</button>
           {/if}
           {#if selected.status !== 'ingame'}
             <button class="btn" onclick={discard}>{selected.addedTo?.length ? 'Remove from this list' : 'Discard'}</button>

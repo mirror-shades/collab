@@ -89,7 +89,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # The root package imports Wails, so the tests need the window's libraries.
+      # The app package imports Wails, so the tests need the window's libraries.
       - name: Install the window's Linux libraries
         run: |
           sudo apt-get update
@@ -104,7 +104,7 @@ jobs:
         run: bash e2e/forgejo.sh "$RUNNER_TEMP/forgejo"
 
       - name: End-to-end tests
-        run: go test -tags e2e -run E2E -count=1 -v .
+        run: go test -tags e2e -run E2E -count=1 -v ./internal/app
 
       - name: Forgejo log
         if: failure()

@@ -23,9 +23,12 @@ friend's PC                                 server
 ## What's in the box
 
 ```
-main.go, app.go, actions.go the app (Wails): its Go side
-assistant.go, assetcmd.go,  `collab task|asset|...`: every action of the window as a
-  agentcmd.go               command, for the assistant (documented in the collab skill)
+main.go, assets.go          the app's entry point (Wails) and the embedded window
+internal/app                the app's Go side: window backend, actions, and
+                            `collab task|asset|...` commands for the assistant
+                            (documented in the collab skill)
+internal/terminal           opening a terminal window (installs, the assistant)
+internal/shortcut           the desktop shortcut
 frontend/                   the app's window (Svelte); dist/ is embedded
 build/                      icon, manifest and version info for the exe
 internal/config             settings in %AppData%\collab
@@ -112,7 +115,7 @@ skip:
 
 ```sh
 eval "$(bash e2e/forgejo.sh)"
-go test -tags e2e -run E2E -count=1 -v .
+go test -tags e2e -run E2E -count=1 -v ./internal/app
 ```
 
 CI runs them in the `e2e` job of `.github/workflows/build.yml`.

@@ -166,8 +166,8 @@ like it, and **Add to the game** the ones they like.
 ## The studio library
 
 Every game in the studio can share the art and sound it makes, and pick
-what another game shared. The person browses it in the Assets tab under
-**Studio library**.
+what another game shared. The Assets tab doesn't show it: it is reached
+only through these commands, so offer it when it would help.
 
 ```sh
 "$COLLAB_APP" asset library list [--kind image] [--search "knight"]
@@ -193,7 +193,7 @@ what another game shared. The person browses it in the Assets tab under
 
 The studio server keeps a catalog of free packs (Kenney and the like) for
 tiles, sprites, UI, sound effects and music. The person browses them in the
-Assets tab under **Third-party assets**. They are the first place to look
+Assets tab under **Download assets**. They are the first place to look
 before making new art or asking the person to find some.
 
 ```sh

@@ -63,55 +63,59 @@
   </GameHeader>
 
   <section class="list">
-    {#each lib.games as p (p.dir || p.cloneUrl)}
-      <button
-        class="game"
-        onclick={() => open(p)}
-        disabled={!!busy}
-        title={p.dir || 'Download into ' + devDir}
-      >
-        <span class="text">
-          <span class="name">{p.name}</span>
-          {#if p.description && p.description !== p.name}<span class="desc">{p.description}</span>{/if}
-        </span>
-        {#if p.update}<span class="update-flag" aria-label="An update is available">Update available</span>{/if}
-        {#if !p.dir}<span class="where">Not on this PC</span>{/if}
-        <span class="action">{busy && busy === p.cloneUrl && !p.dir ? 'Downloading...' : p.dir ? 'Open' : 'Download'}</span>
-      </button>
-    {:else}
-      {#if loaded && !refreshing && !lib.problem}<p class="empty">No games yet</p>{/if}
-    {/each}
+    <div class="scroll">
+      {#each lib.games as p (p.dir || p.cloneUrl)}
+        <button
+          class="game"
+          onclick={() => open(p)}
+          disabled={!!busy}
+          title={p.dir || 'Download into ' + devDir}
+        >
+          <span class="text">
+            <span class="name">{p.name}</span>
+            {#if p.description && p.description !== p.name}<span class="desc">{p.description}</span>{/if}
+          </span>
+          {#if p.update}<span class="update-flag" aria-label="An update is available">Update available</span>{/if}
+          {#if !p.dir}<span class="where">Not on this PC</span>{/if}
+          <span class="action">{busy && busy === p.cloneUrl && !p.dir ? 'Downloading...' : p.dir ? 'Open' : 'Download'}</span>
+        </button>
+      {:else}
+        {#if loaded && !refreshing && !lib.problem}<p class="empty">No games yet</p>{/if}
+      {/each}
 
-    {#if lib.problem}<p class="hint">{lib.problem}</p>{/if}
-    {#if error}<p class="error">{error}</p>{/if}
+      {#if lib.problem}<p class="hint">{lib.problem}</p>{/if}
+      {#if error}<p class="error">{error}</p>{/if}
 
-    {#if lib.archived?.length}
-      <button class="archived-toggle" onclick={() => (showArchived = !showArchived)} aria-expanded={showArchived}>
-        <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" class:open={showArchived}><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
-        Archived games ({lib.archived.length})
-      </button>
-      {#if showArchived}
-        {#each lib.archived as p (p.dir || p.cloneUrl)}
-          <div class="game archived">
-            <span class="text">
-              <span class="name">{p.name}</span>
-              {#if p.description && p.description !== p.name}<span class="desc">{p.description}</span>{/if}
-            </span>
-            <button class="action" onclick={() => restore(p)} disabled={!!busy}>
-              {busy === 'restore:' + p.cloneUrl ? 'Restoring...' : 'Restore'}
-            </button>
-          </div>
-        {/each}
+      {#if lib.archived?.length}
+        <button class="archived-toggle" onclick={() => (showArchived = !showArchived)} aria-expanded={showArchived}>
+          <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" class:open={showArchived}><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          Archived games ({lib.archived.length})
+        </button>
+        {#if showArchived}
+          {#each lib.archived as p (p.dir || p.cloneUrl)}
+            <div class="game archived">
+              <span class="text">
+                <span class="name">{p.name}</span>
+                {#if p.description && p.description !== p.name}<span class="desc">{p.description}</span>{/if}
+              </span>
+              <button class="action" onclick={() => restore(p)} disabled={!!busy}>
+                {busy === 'restore:' + p.cloneUrl ? 'Restoring...' : 'Restore'}
+              </button>
+            </div>
+          {/each}
+        {/if}
       {/if}
-    {/if}
+    </div>
   </section>
 </div>
 
 <style>
   .screen {
-    min-height: 100vh;
+    height: 100vh;
+    height: 100dvh;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
 
   .actions {
@@ -120,13 +124,26 @@
     gap: 2px;
   }
 
+  /* The padding lives on the outer frame, so the scrollbar only spans the
+     content area and stays clear of the top and bottom gaps. */
   .list {
+    flex: 1;
+    min-height: 0;
     width: min(880px, 100% - 48px);
     margin: 0 auto;
     padding: 48px 0;
     display: flex;
     flex-direction: column;
+  }
+
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     gap: 2px;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 
   .game {

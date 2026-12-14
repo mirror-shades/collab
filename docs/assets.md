@@ -239,9 +239,9 @@ game shared, which anyone can add to another game.
   [--search "words"]`, `show <id>`, `add <id> <folder> [name]
   [--replace]`, `publish <draft> [--name N]`, `remove <id>`. `asset
   drafts` lists this game's drafts; `publish` shares one.
-- **Window**: the Assets tab's "Studio library" mode: a grid with
-  previews, one entry's files, Add to the game, and Remove; a ready draft
-  has "Share with the studio".
+- **Window**: none. The Assets tab's "Studio library" mode and a ready
+  draft's "Share with the studio" button were taken out on 2026-12-13;
+  the tab is now **Generate assets** and **Download assets**.
 - **Third-party packs**: a separate catalog and tab, see
   `docs/third-party-assets.md`.
 

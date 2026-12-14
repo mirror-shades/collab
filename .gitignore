@@ -20,6 +20,7 @@ deploy/collab-server.env
 # editors
 .vscode/
 .idea/
+.claude/
 *.swp
 
 # OS noise

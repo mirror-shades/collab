@@ -57,12 +57,12 @@ func main() {
 	ldflags := "-s -w"
 	if server := os.Getenv("COLLAB_SERVER"); server != "" {
 		// the server invite codes are redeemed on (default: the one in app.go)
-		ldflags += " -X main.StudioServer=" + server
+		ldflags += " -X collab/internal/app.StudioServer=" + server
 	}
 	if v := os.Getenv("COLLAB_VERSION"); v != "" {
 		// a release's tag (v0.3.0): the app updates itself from newer
 		// releases. Without it the app is "dev" and never does.
-		ldflags += " -X main.Version=" + v
+		ldflags += " -X collab/internal/app.Version=" + v
 	}
 	tags := "desktop,production" // Wails' release mode
 	var env []string
